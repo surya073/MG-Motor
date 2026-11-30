@@ -29,7 +29,9 @@
  *     status name (`status`) is the fallback.
  *   - lost_reason / lost_reason_comment.
  *   - test_drives[]: { status, checked_out_at, checked_in_at }. A `Completed`
- *     entry means MG Enquiry Outcome = "Test Drive".
+ *     entry means MG Enquiry Outcome = "Test Drive", and dates MG's Test Drive
+ *     Date. A sale post (converted / delivered) keeps Retail Order as its outcome
+ *     but still carries the drive, so the date is filled there too (30 Nov 2026).
  *   - appointments[]: { purpose, status, starts_at } (booked test drives).
  *     Parsed and validated; MG has no field to hold them, so they are logged only.
  *   - provider: { name, provider_id }, the provider name and the id MG sent
@@ -42,7 +44,7 @@
  */
 
 const { PROVIDER_NAME } = require('./dealerStudioPayload');
-const { TEST_DRIVE_AT, latestTimestamp } = require('./testDriveDate');
+const { TEST_DRIVE_AT, TEST_DRIVE_COMPLETED, latestTimestamp } = require('./testDriveDate');
 
 const DEFAULT_STATUS_TARGET = 'status';
 const DEFAULT_OUTCOME_TARGET = 'enquiry_outcome';
@@ -315,8 +317,10 @@ function translateDealerStudioWebhook(payload, fieldMappings = []) {
     ? RETAIL_ORDER_OUTCOME
     : (completedDrives.length > 0 ? TEST_DRIVE_OUTCOME : null);
   // When the test drive happened (the car came back, else went out), for MG's
-  // Test Drive Date: the latest completed drive.
-  const testDriveAt = outcome === TEST_DRIVE_OUTCOME
+  // Test Drive Date: the latest completed drive. Kept whatever the outcome, so a
+  // sale post that also carries the completed drive still dates it (30 Nov 2026).
+  const testDriveCompleted = completedDrives.length > 0;
+  const testDriveAt = testDriveCompleted
     ? latestTimestamp(completedDrives.map((drive) => drive.checkedInAt || drive.checkedOutAt))
     : null;
 
@@ -327,6 +331,7 @@ function translateDealerStudioWebhook(payload, fieldMappings = []) {
   if (changedAt !== null && status !== null) record.modified_at = changedAt;
   if (outcome !== null) record[outcomeTarget] = outcome;
   if (testDriveAt !== null) record[TEST_DRIVE_AT] = testDriveAt;
+  if (testDriveCompleted) record[TEST_DRIVE_COMPLETED] = true;
 
   // Each edit travels under the target of the dealer's own mapping row for that MG field. With
   // no such row (a name, which the default map splits into first and last) it gets a private
@@ -353,6 +358,7 @@ function translateDealerStudioWebhook(payload, fieldMappings = []) {
     lost: parseLost(body, changedAt),
     appointments,
     testDrives,
+    testDriveCompleted,
     provider: parseProvider(body),
     // The dealer's activity log, stored by leadActivityService; never applied to MG's CRM.
     // Only a post that carries the list says anything about it: without one, nothing

@@ -9,6 +9,13 @@
  */
 const TEST_DRIVE_AT = '__test_drive_at';
 
+/**
+ * Set (true) on a Dealer Studio record whose post carries a Completed test drive,
+ * whatever the outcome: a sale post keeps Retail Order as its outcome, but MG's
+ * Test Drive Date is still filled from the drive (30 Nov 2026). Never mapped.
+ */
+const TEST_DRIVE_COMPLETED = '__test_drive_completed';
+
 function validIso(value) {
   if (typeof value !== 'string' || value.trim() === '') return null;
   const at = Date.parse(value.trim());
@@ -29,4 +36,4 @@ function latestTimestamp(values) {
   return best ? best.text : null;
 }
 
-module.exports = { TEST_DRIVE_AT, latestTimestamp };
+module.exports = { TEST_DRIVE_AT, TEST_DRIVE_COMPLETED, latestTimestamp };

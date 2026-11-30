@@ -25,7 +25,7 @@ const {
 const dealerActivityFollowUp = require('./dealerActivityFollowUp');
 const integrationAuthService = require('./integrationAuthService');
 const { translateFusionWebhook } = require('./adapters/fusionSdInbound');
-const { TEST_DRIVE_AT } = require('./adapters/testDriveDate');
+const { TEST_DRIVE_AT, TEST_DRIVE_COMPLETED } = require('./adapters/testDriveDate');
 const {
   translateDealerStudioWebhook, mayApplyTestDriveOutcome, dropFormattingOnlyChanges, isOurProvider,
   RETAIL_ORDER_OUTCOME: DEALER_STUDIO_SALE_OUTCOME, DEFAULT_OUTCOME_TARGET: DEALER_STUDIO_OUTCOME_TARGET,
@@ -1231,10 +1231,54 @@ function testDriveDay(testDriveAt, now) {
   return mgToday(testDriveAt);
 }
 
-async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, now = new Date(), { testDriveAt = null, firstActionAt = null } = {}) {
+/**
+ * Dealer Studio re-posts the whole cluster, so a Completed test drive keeps arriving
+ * after the lead became an order (or Lost), when nothing else in the post changes MG.
+ * MG's Test Drive Date is then filled on its own, once, when it is still empty and
+ * the drive says when it happened (a re-post's own time is not the drive's day).
+ * Returns null when there is nothing to write. Never fails the webhook.
+ */
+async function stampTestDriveDateOnly(catalystApp, {
+  integration, mapping, externalLeadId, externalRecord, existingLeadRow, requestReference, zohoCrmService,
+}) {
+  if (integration.crm_type !== 'DEALER_STUDIO' || externalRecord?.[TEST_DRIVE_COMPLETED] !== true) return null;
+  // An open outcome would have taken Test Drive itself (and its date) on the normal path.
+  if (OPEN_ENQUIRY_OUTCOMES.has(String(existingLeadRow?.enquiry_outcome ?? '').trim().toLowerCase())) return null;
+  const driveDay = testDriveDay(pathPolicy.parseTimestamp(externalRecord[TEST_DRIVE_AT]), new Date());
+  if (!driveDay) return null;
+  try {
+    const [record] = await zohoCrmService.fetchOemLeadsByIds([mapping.zoho_lead_id]);
+    if (!record || record.Test_Drive_Date) return null;
+    await zohoCrmService.updateOemLead(mapping.zoho_lead_id, { Test_Drive_Date: driveDay });
+    await writeLog(catalystApp, {
+      integration_id: integration.ROWID,
+      dealer_code: integration.dealer_code,
+      direction: 'EXTERNAL_CRM_TO_ZOHO',
+      operation: 'UPDATE_LEAD',
+      zoho_lead_id: mapping.zoho_lead_id,
+      external_lead_id: externalLeadId,
+      status: 'SUCCESS',
+      request_reference: requestReference,
+      field_changes: JSON.stringify([testDriveDateChange(driveDay)]),
+    }, { scenarioCode: 'Happy 5', leadRow: existingLeadRow });
+    return { ok: true, reason: 'TEST_DRIVE_DATE_UPDATED', zohoLeadId: mapping.zoho_lead_id };
+  } catch (err) {
+    logger.error('crmIntegrationService', `Could not fill the Test Drive Date for lead ${mapping.zoho_lead_id}`, err);
+    return null;
+  }
+}
+
+// The lead timeline entry for a Test Drive Date the dealer's test drive filled in.
+function testDriveDateChange(day) {
+  return { field: 'test_drive_date', from: '', to: day, source: 'DEALER_STUDIO_TEST_DRIVE' };
+}
+
+async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, now = new Date(), { testDriveAt = null, firstActionAt = null, testDriveCompleted = false } = {}) {
   const firstAction = isFirstActionUpdate(internalUpdate);
   const outcome = String(internalUpdate?.enquiry_outcome || '').trim().toLowerCase();
-  const testDrive = outcome === 'test drive';
+  // A Dealer Studio post with a Completed test drive dates it even when its outcome
+  // is a sale (Retail Order) or the drive's outcome could not move MG backwards.
+  const testDrive = outcome === 'test drive' || testDriveCompleted === true;
   const closed = CLOSED_OUTCOMES.has(outcome) || internalUpdate?.lead_status === 'Lost Lead';
   if (!firstAction && !testDrive && !closed) return {};
   try {
@@ -2239,6 +2283,22 @@ async function leadIdsByProviderId(catalystApp, integration, provider) {
   return externalId ? [String(externalId)] : [];
 }
 
+// Most items per list in the test drive log line.
+const TEST_DRIVE_LOG_ITEMS = 10;
+function dealerStudioTestDriveLogLine(translated, dealerCode) {
+  const show = (value) => value || '-';
+  const list = (items, format) => {
+    const shown = items.slice(0, TEST_DRIVE_LOG_ITEMS).map(format).join('; ');
+    return items.length > TEST_DRIVE_LOG_ITEMS ? `${shown}; +${items.length - TEST_DRIVE_LOG_ITEMS} more` : shown;
+  };
+  const drives = list(translated.testDrives, (d) => `${show(d.status)} out=${show(d.checkedOutAt)} in=${show(d.checkedInAt)}`);
+  const appointments = list(translated.appointments, (a) => `${show(a.purpose)}/${show(a.status)} at=${show(a.startsAt)}`);
+  return `Dealer Studio webhook for cluster ${translated.clusterId || 'unknown'} (dealer ${dealerCode}, `
+    + `leads ${translated.leadIds.join(',') || '-'}, status_type ${translated.statusType || '-'}): `
+    + `${translated.appointments.length} appointment(s) [${appointments}], `
+    + `${translated.testDrives.length} test drive(s) [${drives}]`;
+}
+
 async function processInboundWebhookForDealerStudio(catalystApp, integration, externalPayload, zohoCrmService) {
   const requestReference = crypto.randomUUID();
   const fieldMappings = await getFieldMappings(catalystApp, integration.ROWID);
@@ -2262,11 +2322,10 @@ async function processInboundWebhookForDealerStudio(catalystApp, integration, ex
   }
   if (translated.appointments.length > 0 || translated.testDrives.length > 0) {
     // MG has no field for appointments or test-drive progress; only a Completed
-    // test drive comes back, as the enquiry outcome. Counts only: no customer data.
-    logger.info(
-      'crmIntegrationService',
-      `Dealer Studio webhook for cluster ${translated.clusterId || 'unknown'} (dealer ${integration.dealer_code}): ${translated.appointments.length} appointment(s), ${translated.testDrives.length} test drive(s)`
-    );
+    // test drive comes back (Enquiry Outcome Test Drive and the Test Drive Date).
+    // Each one's status and times are logged so a missing Test Drive Date can be
+    // traced to what Dealer Studio sent (30 Nov 2026). No customer data.
+    logger.info('crmIntegrationService', dealerStudioTestDriveLogLine(translated, integration.dealer_code));
   }
   if (translated.skippedVehicle.length > 0) {
     logger.info(
@@ -3428,6 +3487,10 @@ async function attemptInboundLeadUpdateCore(
   }
 
   if (Object.keys(mappedUpdate).length === 0 && integration.crm_type === 'DEALER_STUDIO' && !isStatusSync) {
+    const dateOnly = await stampTestDriveDateOnly(catalystApp, {
+      integration, mapping, externalLeadId, externalRecord, existingLeadRow, requestReference, zohoCrmService,
+    });
+    if (dateOnly) return dateOnly;
     return formattingOnlyDropped > 0
       ? { skipped: true, reason: 'NO_CHANGES' }
       : { skipped: true, reason: 'OUTCOME_NOT_MOVED_BACKWARDS' };
@@ -3558,6 +3621,10 @@ async function attemptInboundLeadUpdateCore(
       }, { scenarioCode: 'Happy 2', leadRow: existingLeadRow });
       return { ok: true, reason: 'LOST_REASON_UPDATED', zohoLeadId: mapping.zoho_lead_id };
     }
+    const dateOnly = await stampTestDriveDateOnly(catalystApp, {
+      integration, mapping, externalLeadId, externalRecord, existingLeadRow, requestReference, zohoCrmService,
+    });
+    if (dateOnly) return dateOnly;
     return { skipped: true, reason: 'NO_CHANGES' };
   }
 
@@ -3587,6 +3654,8 @@ async function attemptInboundLeadUpdateCore(
     ...(await leadActivityDateFields(zohoCrmService, mapping.zoho_lead_id, internalUpdate, inboundEventTime(externalRecord) || new Date(), {
       // When the dealer's test drive actually happened, if the webhook said.
       testDriveAt: pathPolicy.parseTimestamp(externalRecord?.[TEST_DRIVE_AT]),
+      // Dealer Studio: a Completed test drive in the post dates it whatever the outcome.
+      testDriveCompleted: integration.crm_type === 'DEALER_STUDIO' && externalRecord?.[TEST_DRIVE_COMPLETED] === true,
       // An activity that moved the lead on: the First Action Date is its day.
       firstActionAt: activityTrigger
         ? pathPolicy.parseTimestamp(externalRecord[dealerActivityFollowUp.ACTIVITY_FOLLOW_UP]?.first?.at) : null,
@@ -3594,6 +3663,9 @@ async function attemptInboundLeadUpdateCore(
     ...(internalUpdate.lead_status === 'Lost Lead' ? fusionLostReasonFields(externalRecord?.[FUSION_LOST_DETAIL]) : {}),
   };
   if (zohoApiFields.Reason_for_Lost) fieldChanges.push(lostReasonChange(externalRecord[FUSION_LOST_DETAIL], zohoApiFields));
+  if (integration.crm_type === 'DEALER_STUDIO' && zohoApiFields.Test_Drive_Date) {
+    fieldChanges.push(testDriveDateChange(zohoApiFields.Test_Drive_Date));
+  }
 
   // Tracked separately from the try/catch below: MG's live Zoho record is
   // the system of record, and once updateOemLead() resolves, that write

@@ -20,6 +20,7 @@ const leadMappingService = require('../services/integrations/leadMappingService'
 const dealerStudioAdapter = require('../services/integrations/adapters/dealerStudioAdapter');
 const integrationAuthService = require('../services/integrations/integrationAuthService');
 const oemCrmService = require('../services/zohoCrmService');
+const logger = require('../utils/logger');
 const { nestDottedKeys } = require('../services/integrations/adapters/nestDottedKeys');
 const {
   resolveCategory, formatChatTranscript, applyDealerStudioPayloadRules, PROVIDER_NAME, SOURCE_NAME,
@@ -276,7 +277,7 @@ test('v3: appointments, test drives, status type and provider are all read', () 
   assert.equal(out.statusType, 'working');
   assert.deepEqual(out.provider, { name: 'MG Leads Exchange', providerId: 'ENQ-1' });
   assert.equal(out.outcome, 'Test Drive');
-  assert.deepEqual(out.record, { status: 'working', modified_at: '2026-11-02T01:00:00Z', enquiry_outcome: 'Test Drive', __test_drive_at: '2026-11-05T23:35:00Z' });
+  assert.deepEqual(out.record, { status: 'working', modified_at: '2026-11-02T01:00:00Z', enquiry_outcome: 'Test Drive', __test_drive_at: '2026-11-05T23:35:00Z', __test_drive_completed: true });
 });
 
 test('v3: every status type is read case-insensitively', () => {
@@ -303,7 +304,7 @@ test('v3: only a Completed test drive is an outcome; booked, in-progress or canc
 
 test('v3: the outcome key follows the dealer mapping for enquiry_outcome', () => {
   const out = translateDealerStudioWebhook({ id: 1, test_drives: [{ status: 'Completed' }] }, [{ source_field: 'enquiry_outcome', target_field: 'outcome' }]);
-  assert.deepEqual(out.record, { outcome: 'Test Drive' });
+  assert.deepEqual(out.record, { outcome: 'Test Drive', __test_drive_completed: true });
 });
 
 test('v3: lost_reason and lost_reason_comment map to the MG reason, with the dealer wording kept', () => {
@@ -449,6 +450,80 @@ test('a re-posted Completed test drive does not move a Retail Order back to Test
   assert.deepEqual(result, { skipped: true, reason: 'OUTCOME_NOT_MOVED_BACKWARDS' });
   assert.deepEqual(harness.oemWrites, []);
   assert.equal(harness.db.tables.leads[0].enquiry_outcome, 'Retail Order');
+});
+
+// Test Drive Date on sales (30 Nov 2026): a sale post that also carries the Completed
+// test drive used to drop it, leaving Retail Order with no Test Drive Date.
+const DRIVE_19_NOV = { status: 'Completed', checked_out_at: '2026-11-19T02:00:00Z', checked_in_at: '2026-11-19T02:45:00Z' };
+const timelineChanges = (harness) => harness.logs()
+  .filter((l) => l.status === 'SUCCESS' && l.field_changes)
+  .flatMap((l) => JSON.parse(l.field_changes));
+
+test('a sale post with a Completed test drive sets Retail Order AND dates the Test Drive Date', async (t) => {
+  const harness = harnessFor(t, { lead: { lead_status: 'Contacted' } });
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{}]);
+  await receive(harness, { id: 200001, status_type: 'converted', updated_at: '2026-11-25T05:45:00Z', leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
+  assert.equal(harness.oemWrites.length, 1);
+  assert.equal(harness.oemWrites[0].fields.Enquiry_Outcome, 'Purchase', 'the sale stays the outcome');
+  assert.equal(harness.oemWrites[0].fields.Test_Drive_Date, '2026-11-19', 'dated by the drive, not the sale');
+  assert.ok(timelineChanges(harness).some((c) => c.field === 'test_drive_date' && c.to === '2026-11-19'), 'shown on the timeline');
+});
+
+test('a sale post with a Completed test drive keeps a Test Drive Date MG already has', async (t) => {
+  const harness = harnessFor(t, { lead: { lead_status: 'Contacted' } });
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{ Test_Drive_Date: '2026-11-12' }]);
+  await receive(harness, { id: 200001, status_type: 'converted', leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
+  assert.equal(harness.oemWrites[0].fields.Enquiry_Outcome, 'Purchase');
+  assert.equal(harness.oemWrites[0].fields.Test_Drive_Date, undefined);
+});
+
+test('a sale post without a Completed test drive sets no Test Drive Date', async (t) => {
+  const harness = harnessFor(t, { lead: { lead_status: 'Contacted' } });
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{}]);
+  await receive(harness, {
+    id: 200001, status_type: 'converted', leads: [{ id: DS_LEAD_ID }],
+    test_drives: [{ status: 'Ready' }], appointments: [{ purpose: 'Test Drive', status: 'pending', starts_at: '2026-11-19T02:00:00Z' }],
+  });
+  assert.equal(harness.oemWrites[0].fields.Enquiry_Outcome, 'Purchase');
+  assert.equal(harness.oemWrites[0].fields.Test_Drive_Date, undefined);
+});
+
+test('a re-posted Completed test drive fills a missing Test Drive Date on an order, without moving the outcome', async (t) => {
+  // One mock for the whole test: re-mocking in the loop would leak past it.
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{}]);
+  for (const outcome of ['Retail Order', 'Purchase', 'Lost']) {
+    const harness = harnessFor(t, { lead: { lead_status: 'Contacted', enquiry_outcome: outcome } });
+    const result = await receive(harness, { id: 200001, leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
+    assert.deepEqual(result, { ok: true, reason: 'TEST_DRIVE_DATE_UPDATED', zohoLeadId: 'ZL1' }, outcome);
+    assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Test_Drive_Date: '2026-11-19' } }], outcome);
+    assert.equal(harness.db.tables.leads[0].enquiry_outcome, outcome, `${outcome} is kept`);
+    assert.ok(timelineChanges(harness).some((c) => c.field === 'test_drive_date'), outcome);
+  }
+});
+
+test('a re-posted Completed test drive writes nothing when MG already has the date', async (t) => {
+  const harness = harnessFor(t, { lead: { lead_status: 'Contacted', enquiry_outcome: 'Retail Order' } });
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{ Test_Drive_Date: '2026-11-19' }]);
+  const result = await receive(harness, { id: 200001, leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
+  assert.deepEqual(result, { skipped: true, reason: 'OUTCOME_NOT_MOVED_BACKWARDS' });
+  assert.deepEqual(harness.oemWrites, []);
+});
+
+test('the webhook log names each test drive and appointment with its status and times (no customer data)', async (t) => {
+  const harness = harnessFor(t);
+  const lines = [];
+  t.mock.method(logger, 'info', (source, message) => { lines.push(String(message)); });
+  await receive(harness, {
+    id: 200001, status_type: 'working', leads: [{ id: DS_LEAD_ID }], first_name: 'Jane', email: 'jane@example.com',
+    test_drives: [DRIVE_19_NOV, { status: 'Ready' }],
+    appointments: [{ purpose: 'Test Drive', status: 'pending', starts_at: '2026-11-20T03:00:00Z' }],
+  });
+  const line = lines.find((l) => l.startsWith('Dealer Studio webhook for cluster'));
+  assert.equal(line,
+    `Dealer Studio webhook for cluster 200001 (dealer AU999, leads ${DS_LEAD_ID}, status_type working): `
+    + '1 appointment(s) [Test Drive/pending at=2026-11-20T03:00:00Z], '
+    + '2 test drive(s) [Completed out=2026-11-19T02:00:00Z in=2026-11-19T02:45:00Z; Ready out=- in=-]');
+  assert.ok(!/jane/i.test(line), 'no customer data');
 });
 
 test('booked appointments and in-progress test drives are acknowledged and change nothing', async (t) => {
