@@ -14,6 +14,7 @@ const { backfillOemReferences } = require('../services/integrations/oemReference
 const { backfillDealerStudioLostOutcome } = require('../services/integrations/lostOutcomeBackfillService');
 const { backfillTestDriveContacted } = require('../services/integrations/testDriveStatusBackfillService');
 const { backfillActivityFollowUps } = require('../services/integrations/activityFollowUpBackfillService');
+const { backfillFusionPendingLost } = require('../services/integrations/pendingLostBackfillService');
 const { sendTestLead } = require('../services/integrations/testLeadService');
 const dailyErrorReportService = require('../services/integrations/dailyErrorReportService');
 const webhookEventRetention = require('../services/integrations/webhookEventRetention');
@@ -274,6 +275,31 @@ router.post('/cron/backfill-activity-follow-ups', async (req, res) => {
   } catch (err) {
     logger.error('cronRoutes', 'Activity Follow-up backfill failed', err);
     res.status(err.code === 'FEATURE_DISABLED' ? 409 : 502).json({ success: false, error: err.message });
+  }
+});
+
+// One-off: Fusion pendingLost webhooks held as unmapped before pendingLost meant
+// Lost (30 Nov 2026) are applied now, through the Fusion inbound path, to leads MG
+// still has waiting (live OEM status re-checked first); their held rows are closed.
+// Body (optional): { dryRun, limit (default 50, max 200; re-run for the rest) }.
+router.post('/cron/backfill-fusion-pending-lost', async (req, res) => {
+  const providedSecret = req.headers['x-cron-secret'];
+  if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  try {
+    const catalystApp = usageContext.initialize(catalyst, req);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await backfillFusionPendingLost(catalystApp, { dryRun: body.dryRun === true, limit: body.limit });
+    logger.info('cronRoutes', 'Fusion pendingLost backfill', {
+      dryRun: result.dryRun, candidates: result.candidates, updated: result.updated.length,
+      skipped: result.skipped.length, failed: result.failed.length, remaining: result.remaining,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    logger.error('cronRoutes', 'Fusion pendingLost backfill failed', err);
+    res.status(502).json({ success: false, error: err.message });
   }
 });
 

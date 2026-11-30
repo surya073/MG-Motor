@@ -33,6 +33,8 @@ const STATUS_PRESET = [
   { source_status: 'Prospect Lost', target_status: 'Not Qualified', direction: 'EXTERNAL_TO_ZOHO' },
   // MG's "Lost" label stores Lost Lead (Q26).
   { source_status: 'Lost', target_status: 'Lost Lead', direction: 'EXTERNAL_TO_ZOHO' },
+  // Fusion pendingLost is read as Lost (MG, 30 Nov 2026).
+  { source_status: 'pendingLost', target_status: 'Lost Lead', direction: 'EXTERNAL_TO_ZOHO' },
 ].map((row) => ({ integration_id: '1000', ...row }));
 
 module.exports = { FIELD_PRESET, STATUS_PRESET, OPEN, PROSPECT_LOST };

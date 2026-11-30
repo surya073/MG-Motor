@@ -49,6 +49,9 @@ const APPLIED = [
   ['Not Contacted', 'Lost', 'Lost Lead'],
   ['Not Contacted', 'lost', 'Lost Lead'],
   ['Not Contacted', ' LOST ', 'Lost Lead'],
+  ['Not Contacted', 'pendingLost', 'Lost Lead'],
+  ['Not Contacted', 'Pending Lost', 'Lost Lead'],
+  ['Contacted', 'pendingLost', 'Lost Lead'],
   ['Contacted', 'Lost', 'Lost Lead'],
   ['Not Contacted', 'Prospect Lost', 'Not Qualified'],
   ['Not Contacted', 'prospectLost', 'Not Qualified'],
@@ -58,7 +61,7 @@ const APPLIED = [
 for (const [mg, fusion, expected] of APPLIED) {
   test(`MG ${mg} + Fusion "${fusion}" → MG ${expected}`, async (t) => {
     const harness = harnessAt(t, mg);
-    const result = await receive(harness, body(fusion, fusion.trim().toLowerCase() === 'lost' ? { lostReason: 'Bought-Another-Brand' } : {}));
+    const result = await receive(harness, body(fusion, expected === 'Lost Lead' ? { lostReason: 'Bought-Another-Brand' } : {}));
     assert.equal(result.ok, true);
     assert.equal(result.held, undefined);
     const lost = expected === 'Lost Lead'
@@ -103,7 +106,7 @@ for (const [mg, fusion, reason] of KEPT) {
   });
 }
 
-for (const fusion of ['pendingLost', 'Test Drive Booked']) {
+for (const fusion of ['Test Drive Booked']) {
   test(`Fusion "${fusion}" (not in the map) is held and reported, MG unchanged`, async (t) => {
     const harness = harnessAt(t, 'Not Contacted');
     const result = await receive(harness, body(fusion));
@@ -112,6 +115,22 @@ for (const fusion of ['pendingLost', 'Test Drive Booked']) {
     assert.equal(harness.oemWrites.length, 0);
     assert.equal(harness.db.tables.lead_integrations[0].sync_status, 'HELD');
     assert.ok(harness.logs().some((l) => l.status === 'FAILED' && l.error_message.includes(fusion)));
+  });
+}
+
+// pendingLost is Lost for every Fusion dealer (MG, 30 Nov 2026), also one whose
+// saved status map predates the pendingLost row.
+for (const fusion of ['pendingLost', 'Pending Lost', 'pending_lost']) {
+  test(`Fusion "${fusion}" with no pendingLost row in the dealer's map → MG Lost Lead, outcome Lost`, async (t) => {
+    const harness = harnessAt(t, 'Not Contacted');
+    const rows = harness.db.tables.integration_status_mappings;
+    rows.splice(0, Infinity, ...rows.filter((r) => r.source_status !== 'pendingLost'));
+    const result = await receive(harness, body(fusion, { lostReason: 'Bought-Another-Brand' }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(harness.oemWrites[0].fields, {
+      Lead_Status: 'Lost Lead', Enquiry_Outcome: 'Lost', Reason_for_Lost: 'Bought Other Make',
+      Reason_For_Loss_Other: 'Dealer (Fusion): Bought Another Brand', Lost_Date: '2026-10-28',
+    });
   });
 }
 

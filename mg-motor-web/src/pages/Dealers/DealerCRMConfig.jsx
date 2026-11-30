@@ -224,7 +224,8 @@ const FUSION_DEFAULT_FIELD_MAPPINGS = [
   { source_field: "dealer_rejected_reason", target_field: "lostReason", data_type: "string", required: false },
 ];
 
-// Fusion's enquiryStatus accepts Open, Won, Delivered, Lost, Prospect Lost.
+// Fusion's enquiryStatus accepts Open, Won, Delivered, Lost, Prospect Lost
+// (and sends pendingLost, read as Lost).
 // MG's D1 workbook map, extended to every MG status (Q1, 13 Oct 2026). Many
 // MG statuses go out as one Fusion status, so all but one per Fusion status
 // are outbound only; the two-way rows decide what a Fusion status means when
@@ -248,6 +249,9 @@ const FUSION_DEFAULT_STATUS_MAPPINGS = [
   // Inbound only: Fusion Lost comes back as MG "Lost", whose stored value
   // is Lost Lead (MG's picklist, 9 Oct 2026; Q26).
   { source_status: "Lost Lead", target_status: "Lost", inbound_only: true },
+  // Fusion "pendingLost" is treated as Lost (MG, 30 Nov 2026): Lost Lead,
+  // Enquiry Outcome Lost and the lost reason, the same as Fusion Lost.
+  { source_status: "Lost Lead", target_status: "pendingLost", inbound_only: true },
 ];
 
 // Dealer Studio, confirmed mapping (API mapping update, 2 Nov 2026). Dotted

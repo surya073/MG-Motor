@@ -40,6 +40,7 @@ const FUSION_D1_PRESET = [
   { source_status: 'Junk Lead', target_status: 'Prospect Lost', outbound_only: true },
   { source_status: 'Lost Lead', target_status: 'Prospect Lost', outbound_only: true },
   { source_status: 'Lost Lead', target_status: 'Lost', inbound_only: true },
+  { source_status: 'Lost Lead', target_status: 'pendingLost', inbound_only: true },
 ];
 
 const FIELDS = pathPolicy.REQUIRED_DELIVERY_MAPPING_FIELDS.map((f) => ({
@@ -150,6 +151,9 @@ test('the Fusion D1 preset saves, sends every MG status, and maps Fusion statuse
   assert.equal(mapStatus('Prospect Lost', rows, 'EXTERNAL_TO_ZOHO'), 'Not Qualified');
   // Fusion Lost -> MG "Lost", whose stored value is Lost Lead (Q26).
   assert.equal(mapStatus('Lost', rows, 'EXTERNAL_TO_ZOHO'), 'Lost Lead');
+  // Fusion pendingLost is read as Lost (MG, 30 Nov 2026).
+  assert.equal(mapStatus('pendingLost', rows, 'EXTERNAL_TO_ZOHO'), 'Lost Lead');
+  assert.equal(mapStatus('Pending Lost', rows, 'EXTERNAL_TO_ZOHO'), 'Lost Lead');
   // Won / Delivered: no rule, so MG is left unchanged (Q1 "safe option").
   for (const fusion of ['Won', 'Delivered']) {
     assert.throws(() => mapStatus(fusion, rows, 'EXTERNAL_TO_ZOHO'), (err) => err.code === 'STATUS_MAPPING_NOT_FOUND', fusion);

@@ -26,6 +26,7 @@
  */
 
 const { getFusionInboundEditFields } = require('../../../config/env');
+const { normalizeStatus } = require('../pathPolicyService');
 const { TEST_DRIVE_AT, latestTimestamp } = require('./testDriveDate');
 
 const DEFAULT_STATUS_TARGET = 'enquiryStatus';
@@ -83,6 +84,15 @@ function text(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
+// Fusion statuses that mean the same as another for every Fusion dealer, read
+// before the dealer's own status map. pendingLost is Lost (MG, 30 Nov 2026):
+// Lost Lead, Enquiry Outcome Lost and the lost reason, whatever the dealer's map.
+const FUSION_STATUS_ALIASES = Object.freeze({ 'pending lost': 'Lost' });
+function fusionStatus(value) {
+  if (value === null) return null;
+  return FUSION_STATUS_ALIASES[normalizeStatus(value)] ?? value;
+}
+
 /**
  * @param {object} payload - the parsed webhook body
  * @param {object[]} fieldMappings - the dealer's integration_field_mappings rows
@@ -95,7 +105,7 @@ function translateFusionWebhook(payload, fieldMappings = []) {
   const record = {};
   // The spec's name, Fusion's current one, then the field this dealer's own
   // status mapping names, so a dealer mapped to another field is still read.
-  const status = text(body.status) ?? text(body.enquiryStatus) ?? text(body[statusTarget]);
+  const status = fusionStatus(text(body.status) ?? text(body.enquiryStatus) ?? text(body[statusTarget]));
   if (status !== null) record[statusTarget] = status;
   // When Fusion sent it; shown with the status change on the lead timeline.
   const pushedAt = text(body.pushed_at);
