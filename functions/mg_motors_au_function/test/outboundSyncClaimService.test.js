@@ -218,3 +218,81 @@ test('withOutboundSyncClaim: a FRESH competing claim (not stale) is respected, n
 
   assert.deepEqual(result, { skipped: true, reason: 'CONCURRENT_SYNC_IN_PROGRESS' });
 });
+
+// 1 Dec 2026: Dealer Studio posts a new lead back while MG's push still holds
+// the claim; the push releases it between the webhook's failed insert and its
+// read of the claim row. That read finds nothing, which used to be taken as a
+// broken claims table (CLAIM_UNAVAILABLE, a spurious Unhappy 4). The claim is
+// free by then, so one more insert must take it and the work must run.
+test('withOutboundSyncClaim: a claim released between the failed insert and the read is taken on a second insert', async () => {
+  const catalystApp = buildFakeCatalystAppForClaims();
+  const holder = await catalystApp.datastore().table(_test.CLAIMS_TABLE).insertRow({
+    claim_key: _test.buildClaimKey('1', 'LEAD-RELEASED'),
+    claimed_at: require('../utils/dateFormat').toCatalystDateTime(),
+    request_reference: 'outbound-push',
+  });
+  const zcql = catalystApp.zcql;
+  catalystApp.zcql = () => ({
+    executeZCQLQuery: async (sql) => {
+      // The push finishes and releases its claim just before this read.
+      await catalystApp.datastore().table(_test.CLAIMS_TABLE).deleteRow(holder.ROWID);
+      return zcql().executeZCQLQuery(sql);
+    },
+  });
+
+  let ran = false;
+  const result = await withOutboundSyncClaim(catalystApp, '1', 'LEAD-RELEASED', 'req-webhook', async () => {
+    ran = true;
+    return { ok: true };
+  });
+
+  assert.equal(ran, true, 'a just-released claim must be taken, not reported as CLAIM_UNAVAILABLE');
+  assert.deepEqual(result, { ok: true });
+  assert.equal(catalystApp._rowIdByClaimKey.size, 0, 'the claim is released afterwards');
+});
+
+test('withOutboundSyncClaim: a claim another attempt takes during the second insert is respected', async () => {
+  const catalystApp = buildFakeCatalystAppForClaims();
+  const table = catalystApp.datastore().table(_test.CLAIMS_TABLE);
+  const claimKey = _test.buildClaimKey('1', 'LEAD-RETAKEN');
+  const now = require('../utils/dateFormat').toCatalystDateTime();
+  const first = await table.insertRow({ claim_key: claimKey, claimed_at: now, request_reference: 'first' });
+  let reads = 0;
+  const zcql = catalystApp.zcql;
+  catalystApp.zcql = () => ({
+    executeZCQLQuery: async (sql) => {
+      reads += 1;
+      if (reads === 1) {
+        // The first holder releases, and a third attempt takes the claim
+        // before our second insert; this read saw the gap between them.
+        await table.deleteRow(first.ROWID);
+        await table.insertRow({ claim_key: claimKey, claimed_at: now, request_reference: 'third' });
+        return [];
+      }
+      return zcql().executeZCQLQuery(sql);
+    },
+  });
+
+  let ran = false;
+  const result = await withOutboundSyncClaim(catalystApp, '1', 'LEAD-RETAKEN', 'req-webhook', async () => { ran = true; });
+
+  assert.equal(ran, false, 'the third attempt holds the claim');
+  assert.deepEqual(result, { skipped: true, reason: 'CONCURRENT_SYNC_IN_PROGRESS' });
+});
+
+test('withOutboundSyncClaim: an insert that fails twice with no claim row still defers as CLAIM_UNAVAILABLE', async () => {
+  let inserts = 0;
+  const catalystApp = {
+    zcql: () => ({ executeZCQLQuery: async () => [] }),
+    datastore: () => ({
+      table: () => ({
+        insertRow: async () => { inserts += 1; throw new Error('No privileges to perform this action'); },
+      }),
+    }),
+  };
+  let ran = false;
+  const result = await withOutboundSyncClaim(catalystApp, '1', 'LEAD-1', 'req-1', async () => { ran = true; });
+  assert.equal(ran, false);
+  assert.equal(inserts, 2, 'one retry only');
+  assert.deepEqual(result, { skipped: true, reason: 'CLAIM_UNAVAILABLE' });
+});

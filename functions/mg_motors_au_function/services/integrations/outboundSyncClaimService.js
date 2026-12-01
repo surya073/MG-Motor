@@ -134,13 +134,22 @@ async function acquireClaim(catalystApp, integrationId, zohoLeadId, requestRefer
   try {
     return await claimsTable.insertRow(claimFields);
   } catch (insertErr) {
-    const existing = await findClaimRow(catalystApp, claimKey);
+    let existing = await findClaimRow(catalystApp, claimKey);
 
     if (!existing) {
-      // The insert didn't fail because of a competing claim (none exists)
-      // — something else is wrong (table/column missing, permissions,
-      // etc). Surface it rather than proceed unprotected.
-      throw insertErr;
+      // No claim row, so either the holder released it between our insert
+      // and this read (1 Dec 2026: Dealer Studio posts a new lead back while
+      // MG's push still holds the claim, and the push finishes ~60 ms later),
+      // or the insert failed for another reason (table/column missing,
+      // permissions). Try the insert once more: a just-released claim is
+      // free now. If it fails again with still no row, something else is
+      // wrong; surface the first error rather than proceed unprotected.
+      try {
+        return await claimsTable.insertRow(claimFields);
+      } catch (secondErr) {
+        existing = await findClaimRow(catalystApp, claimKey);
+        if (!existing) throw insertErr;
+      }
     }
 
     if (!isClaimStale(existing)) {
