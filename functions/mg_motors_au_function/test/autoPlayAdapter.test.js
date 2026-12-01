@@ -127,6 +127,37 @@ test('payload rules: uniqueIdentifier is MG lead id, origin Api, explicit optIn,
     'contact.firstName': 'Jane', 'contact.email': 'jane@example.com', 'contact.optIn': true,
     privacyPolicyAccepted: true, 'vehicle.model': 'MG4', 'vehicle.make': 'MG',
     uniqueIdentifier: '44707000061114729', origin: 'Api',
+    // The enquiry type goes in comments only (1 Dec 2026), never as its own field.
+    comments: 'Nature of Enquiry: Test Drive',
+  });
+});
+
+// MG, 1 Dec 2026: enquiry details AutoPlay has no field for go in comments,
+// after the customer's message, one "Label: value" line each.
+test('comments carry the customer message, then Nature of Enquiry, Lead Department, Variant and Powertrain', () => {
+  const lead = {
+    crm_record_id: 'Z1', nature_of_enquiry: 'Test Drive', lead_department: 'Sales',
+    enquiry_variant: 'Excite', enquiry_powertrain: 'EV',
+  };
+  const out = applyAutoPlayPayloadRules({ comments: '  Can I drive it Saturday?  ' }, lead, FIELD_PRESET);
+  assert.equal(out.comments, 'Can I drive it Saturday?\n\nNature of Enquiry: Test Drive\nLead Department: Sales\nVariant: Excite\nPowertrain: EV');
+});
+
+test('comments: no message gives the details alone; empty or -None- details are left out; nothing at all sends no comments', () => {
+  const details = applyAutoPlayPayloadRules({}, { crm_record_id: 'Z1', nature_of_enquiry: 'Test Drive', lead_department: '-None-', enquiry_variant: '', enquiry_powertrain: 'Petrol' }, FIELD_PRESET);
+  assert.equal(details.comments, 'Nature of Enquiry: Test Drive\nPowertrain: Petrol');
+
+  const messageOnly = applyAutoPlayPayloadRules({ comments: 'Call after 5' }, { crm_record_id: 'Z1' }, FIELD_PRESET);
+  assert.equal(messageOnly.comments, 'Call after 5');
+
+  const none = applyAutoPlayPayloadRules({ comments: '   ' }, { crm_record_id: 'Z1' }, FIELD_PRESET);
+  assert.equal(Object.hasOwn(none, 'comments'), false);
+});
+
+test('the enquiry details also reach an update (PATCH takes comments)', () => {
+  const out = applyAutoPlayPayloadRules({ 'contact.email': 'a@b.c' }, { crm_record_id: 'Z1', enquiry_variant: 'Essence' }, FIELD_PRESET);
+  assert.deepEqual(toUpdateBody(require('../services/integrations/adapters/nestDottedKeys').nestDottedKeys(out, 'test')), {
+    contact: { email: 'a@b.c', optIn: false }, comments: 'Variant: Essence',
   });
 });
 

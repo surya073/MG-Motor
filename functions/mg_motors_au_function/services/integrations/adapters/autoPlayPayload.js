@@ -23,6 +23,10 @@ const leadMappingService = require('../leadMappingService');
  *     so only Test Drive enquiries are sent (campaignFor / MG decision,
  *     26 Nov 2026); every other enquiry type waits for its own campaign.
  *   - AutoPlay owns lead progress, so no MG status is ever sent.
+ *   - Enquiry details AutoPlay has no field for (Nature of Enquiry, Lead
+ *     Department, Variant, Powertrain; all permitted by the data sharing
+ *     agreement) are added to comments after the customer's message, one
+ *     "Label: value" line each (MG, 1 Dec 2026).
  * The result is still flat; autoPlayAdapter nests dotted keys ("contact.email").
  */
 
@@ -39,6 +43,29 @@ const KEYS_NEVER_SENT = Object.freeze(['status', 'progressId', 'progressName', '
 // true once the customer's signature has been captured", 1 Dec 2026), and MG's
 // consent does not change after the lead is sent.
 const UPDATE_KEYS = Object.freeze(['contact', 'comments']);
+
+// [MG field, label] in the order they appear in comments. Only fields with a value.
+const COMMENT_DETAILS = Object.freeze([
+  ['nature_of_enquiry', 'Nature of Enquiry'],
+  ['lead_department', 'Lead Department'],
+  ['enquiry_variant', 'Variant'],
+  ['enquiry_powertrain', 'Powertrain'],
+]);
+const DEFAULT_COMMENTS_TARGET = 'comments';
+
+/**
+ * AutoPlay comments: the customer's message, then a blank line and the enquiry
+ * details. Either part alone when the other is empty; null when both are.
+ */
+function buildComments(message, leadRow) {
+  const details = COMMENT_DETAILS
+    .map(([field, label]) => [label, String(leadRow?.[field] ?? '').trim()])
+    .filter(([, value]) => value !== '' && value !== '-None-')
+    .map(([label, value]) => `${label}: ${value}`);
+  const text = String(message ?? '').trim();
+  const parts = [text, details.join('\n')].filter(Boolean);
+  return parts.length ? parts.join('\n\n') : null;
+}
 
 function norm(value) {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -92,6 +119,12 @@ function applyAutoPlayPayloadRules(payload, leadRow, fieldMappings = []) {
     else out[target] = value;
   });
 
+  // Customer message plus the enquiry details (buildComments).
+  const commentsTarget = targetOf('customer_message') || DEFAULT_COMMENTS_TARGET;
+  const comments = buildComments(out[commentsTarget], leadRow);
+  if (comments) out[commentsTarget] = comments;
+  else delete out[commentsTarget];
+
   // A model without a make: AutoPlay matches the vehicle on both, and every MG
   // lead is an MG.
   if (!isBlank(out['vehicle.model']) && isBlank(out['vehicle.make'])) out['vehicle.make'] = 'MG';
@@ -117,5 +150,6 @@ module.exports = {
   CAMPAIGN_KINDS,
   campaignFor,
   applyAutoPlayPayloadRules,
+  buildComments,
   toUpdateBody,
 };
