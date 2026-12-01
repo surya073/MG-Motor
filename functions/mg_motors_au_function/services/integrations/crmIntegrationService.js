@@ -1161,12 +1161,40 @@ async function recordUnresolvedAcknowledgement(catalystApp, integration, leadRow
 // Connected_CRM (MG Leads Exchange Activity) names the dealer's CRM provider.
 const { connectedCrmLabel } = require('./connectedCrmLabel');
 
-function deliveryAcknowledgementFields(integration) {
+// A delivered lead with no outcome yet shows "Outcome Pending" in MG (1 Dec 2026).
+// MG's Enquiry_Outcome picklist stores that label as "No Outcome" (read from MG's
+// live field metadata). An outcome MG or the dealer already set is never replaced;
+// "-None-" and the "(required)" placeholder count as no outcome. A later dealer
+// outcome (Test Drive, Retail Order, Lost) still replaces it: "no outcome" is in
+// OPEN_ENQUIRY_OUTCOMES and in the Dealer Studio test-drive open set.
+const PENDING_ENQUIRY_OUTCOME = 'No Outcome';
+const EMPTY_ENQUIRY_OUTCOMES = new Set(['', '-none-', '(required)']);
+
+function isEmptyEnquiryOutcome(value) {
+  return EMPTY_ENQUIRY_OUTCOMES.has(String(value ?? '').trim().toLowerCase());
+}
+
+/**
+ * The fields written to MG's lead when it is delivered to the dealer. With the
+ * lead (`leadRow`), an empty Enquiry_Outcome is set to Outcome Pending; without
+ * it the outcome is left alone.
+ */
+function deliveryAcknowledgementFields(integration, leadRow) {
   const connectedCrm = connectedCrmLabel(integration);
   return {
     Lead_Status: 'Not Contacted',
     Lead_Exchanged: true,
     ...(connectedCrm ? { Connected_CRM: connectedCrm } : {}),
+    ...(leadRow && isEmptyEnquiryOutcome(leadRow.enquiry_outcome) ? { Enquiry_Outcome: PENDING_ENQUIRY_OUTCOME } : {}),
+  };
+}
+
+// The same write mirrored onto the local leads row, so MG's next sync sees no
+// change and does not send the dealer an update for our own write-back.
+function acknowledgedLeadFields(acknowledgement) {
+  return {
+    lead_status: acknowledgement.Lead_Status,
+    ...(acknowledgement.Enquiry_Outcome ? { enquiry_outcome: acknowledgement.Enquiry_Outcome } : {}),
   };
 }
 
@@ -1328,8 +1356,9 @@ async function linkUnresolvedLead(catalystApp, integration, leadRow, externalLea
   await stampDealerActionClock(catalystApp, mapping.ROWID);
 
   let acknowledged = true;
+  const acknowledgement = deliveryAcknowledgementFields(integration, leadRow);
   try {
-    await oemCrmService.updateOemLead(zohoLeadId, deliveryAcknowledgementFields(integration));
+    await oemCrmService.updateOemLead(zohoLeadId, acknowledgement);
     await stampOemDealerIds(zohoLeadId, externalLeadId, leadRow.ROWID);
   } catch (err) {
     acknowledged = false;
@@ -1339,7 +1368,7 @@ async function linkUnresolvedLead(catalystApp, integration, leadRow, externalLea
   if (leadRow.ROWID) {
     await catalystApp.datastore().table(LEADS_TABLE).updateRow({
       ROWID: leadRow.ROWID,
-      ...(acknowledged ? { lead_status: 'Not Contacted' } : {}),
+      ...(acknowledged ? acknowledgedLeadFields(acknowledgement) : {}),
       sync_status: 'SYNCED',
       last_synced_at: toCatalystDateTime(),
       ...(leadRow.dealer_crm_record_id ? {} : { dealer_crm_record_id: externalLeadId }),
@@ -1547,11 +1576,12 @@ async function attemptExternalCrmSync(catalystApp, integration, leadRow, zohoLea
       operation === 'CREATE_LEAD' || existingMapping?.last_error === 'ZOHO_ACK_UPDATE_FAILED';
     if (needsAcknowledgementWriteback) {
       try {
-        await oemCrmService.updateOemLead(zohoLeadId, deliveryAcknowledgementFields(integration));
+        const acknowledgement = deliveryAcknowledgementFields(integration, leadRow);
+        await oemCrmService.updateOemLead(zohoLeadId, acknowledgement);
         if (leadRow.ROWID) {
           await catalystApp.datastore().table(LEADS_TABLE).updateRow({
             ROWID: leadRow.ROWID,
-            lead_status: 'Not Contacted',
+            ...acknowledgedLeadFields(acknowledgement),
             last_synced_at: toCatalystDateTime(),
           });
         }
@@ -4145,6 +4175,8 @@ module.exports = {
   dealerPushFloor,
   newLeadSkipReason,
   deliveryAcknowledgementFields,
+  PENDING_ENQUIRY_OUTCOME,
+  isEmptyEnquiryOutcome,
   connectedCrmLabel,
   leadActivityDateFields,
   linkUnresolvedLead,

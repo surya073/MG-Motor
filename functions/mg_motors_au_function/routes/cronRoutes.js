@@ -15,6 +15,7 @@ const { backfillDealerStudioLostOutcome } = require('../services/integrations/lo
 const { backfillTestDriveContacted } = require('../services/integrations/testDriveStatusBackfillService');
 const { backfillActivityFollowUps } = require('../services/integrations/activityFollowUpBackfillService');
 const { backfillFusionPendingLost } = require('../services/integrations/pendingLostBackfillService');
+const { backfillPendingOutcome } = require('../services/integrations/pendingOutcomeBackfillService');
 const { sendTestLead } = require('../services/integrations/testLeadService');
 const dailyErrorReportService = require('../services/integrations/dailyErrorReportService');
 const webhookEventRetention = require('../services/integrations/webhookEventRetention');
@@ -166,6 +167,36 @@ router.post('/cron/sync-modified-leads', async (req, res) => {
 // those two OEM fields: it never pushes to a dealer or changes a status. Call
 // it repeatedly with the returned `nextAfterRowId` until `done` is true.
 // Body (all optional): { dealerCodes: ['406802', ...], afterRowId, limit, dryRun }.
+// One-off (MG, 1 Dec 2026): delivered leads with no Enquiry Outcome get "Outcome
+// Pending", as new deliveries now do. Paged: repeat with nextAfterRowId until
+// done. Body: { dryRun, limit, afterRowId, dealerCodes }. Run with dryRun first.
+router.post('/cron/backfill-pending-outcome', async (req, res) => {
+  const providedSecret = req.headers['x-cron-secret'];
+  if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  try {
+    const catalystApp = usageContext.initialize(catalyst, req);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await backfillPendingOutcome(catalystApp, {
+      dealerCodes: body.dealerCodes,
+      afterRowId: body.afterRowId,
+      limit: body.limit,
+      dryRun: body.dryRun === true,
+      deadline: Date.now() + 20000,
+    });
+    logger.info('cronRoutes', 'Pending outcome backfill page', {
+      scanned: result.scanned, updated: result.updated, alreadySet: result.alreadySet,
+      notInMg: result.notInMg, failed: result.failed, dryRun: result.dryRun,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    logger.error('cronRoutes', 'Pending outcome backfill failed', err);
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
 router.post('/cron/backfill-oem-references', async (req, res) => {
   const providedSecret = req.headers['x-cron-secret'];
   if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {

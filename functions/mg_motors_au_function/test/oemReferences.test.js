@@ -25,7 +25,7 @@ test('oemReferenceFields uses the OEM API names and never writes a blank referen
 test('the delivery acknowledgement does not carry the references: they are written in a separate best-effort call', () => {
   const integration = { crm_type: 'FUSION_SD' };
   assert.deepEqual(
-    crmIntegrationService.deliveryAcknowledgementFields(integration, { dealerCrmId: 'D-9', middlewareId: '77' }),
+    crmIntegrationService.deliveryAcknowledgementFields(integration),
     { Lead_Status: 'Not Contacted', Lead_Exchanged: true, Connected_CRM: 'Fusion SD' }
   );
 });

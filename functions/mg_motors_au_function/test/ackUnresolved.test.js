@@ -114,7 +114,7 @@ test("linking the dealer's lead id completes the delivery, and later edits are s
   assert.equal(mapping.external_crm_lead_id, fixtures.FUSION_TEST_LEAD_ID);
   assert.equal(db.tables.leads[0].sync_status, 'SYNCED');
   assert.equal(db.tables.leads[0].lead_status, 'Not Contacted', 'the acknowledgement a delivered create records');
-  assert.deepEqual(oemWrites.at(-2), { zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Contacted', Lead_Exchanged: true, Connected_CRM: 'Fusion SD' } });
+  assert.deepEqual(oemWrites.at(-2), { zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Contacted', Lead_Exchanged: true, Connected_CRM: 'Fusion SD', Enquiry_Outcome: 'No Outcome' } });
   assert.deepEqual(oemWrites.at(-1), {
     zohoLeadId: 'ZL1',
     // '1000' is the harness lead's ROWID (test/helpers/outboundHarness.js)

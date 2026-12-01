@@ -269,10 +269,21 @@ function formatActivityDate(value) {
 }
 
 // MG stores a retail sale as "Purchase"; its picklist label is Retail Order.
+// MG's Enquiry_Outcome picklist stores some values under a different label
+// (read from MG's live field metadata, 1 Dec 2026); show the label MG staff see.
+const ENQUIRY_OUTCOME_LABELS = {
+  purchase: "Retail Order",
+  "on-sold": "On-Sold Demo",
+  "no outcome": "Outcome Pending",
+  "outcome not required": "Actioned",
+  unattended: "Not Qualified",
+  "showroom appointment": "Showroom Presentation",
+};
+
 function formatEnquiryOutcome(value) {
   const text = String(value ?? "").trim();
   if (!text || text === "-None-") return "—";
-  return text.toLowerCase() === "purchase" ? "Retail Order" : text;
+  return ENQUIRY_OUTCOME_LABELS[text.toLowerCase()] || text;
 }
 
 function formatBoolean(value) {

@@ -21,6 +21,16 @@ test('Connected CRM names the dealer CRM provider', () => {
   assert.equal(svc.deliveryAcknowledgementFields({ crm_type: 'GENERIC_REST', crm_name: 'Acme CRM' }).Connected_CRM, 'Acme CRM');
 });
 
+test('the acknowledgement sets Outcome Pending only for an empty outcome, and only with the lead', () => {
+  for (const empty of ['', '-None-', '(required)', ' ', null, undefined]) {
+    assert.equal(svc.deliveryAcknowledgementFields({ crm_type: 'AUTOPLAY' }, { enquiry_outcome: empty }).Enquiry_Outcome, 'No Outcome', String(empty));
+  }
+  for (const set of ['Test Drive', 'Purchase', 'On-Sold', 'Fleet Order', 'Lost', 'No Outcome', 'Outcome Not Required', 'Unattended']) {
+    assert.equal(Object.hasOwn(svc.deliveryAcknowledgementFields({ crm_type: 'AUTOPLAY' }, { enquiry_outcome: set }), 'Enquiry_Outcome'), false, set);
+  }
+  assert.equal(Object.hasOwn(svc.deliveryAcknowledgementFields({ crm_type: 'AUTOPLAY' }), 'Enquiry_Outcome'), false);
+});
+
 test('First Action Date is stamped once, in Australian time, on the first real dealer update', async () => {
   assert.deepEqual(await svc.leadActivityDateFields(crm({}), 'L1', { lead_status: 'Contacted' }, NOW), { First_Action_Date: '2026-11-07' });
   assert.deepEqual(await svc.leadActivityDateFields(crm({ First_Action_Date: '2026-11-05' }), 'L1', { lead_status: 'Contacted' }, NOW), {});

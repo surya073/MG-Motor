@@ -233,10 +233,40 @@ test('a lead the dealer accepts is marked Lead Exchanged in MG, with the acknowl
   fakeAdapter(t, { createLead: async () => ({ externalLeadId: 'lead_new', httpStatus: 201, raw: {} }) });
   await crmIntegrationService.syncLeadToExternalCrm(harness.db.app, harness.integration, harness.leadRow());
   assert.deepEqual(harness.oemWrites, [
-    { zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Contacted', Lead_Exchanged: true, Connected_CRM: 'Fusion SD' } },
+    { zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Contacted', Lead_Exchanged: true, Connected_CRM: 'Fusion SD', Enquiry_Outcome: 'No Outcome' } },
     // MG's Dealer CRM ID and Middleware ID (17 Nov 2026), written apart from the acknowledgement.
     { zohoLeadId: 'ZL1', fields: { Dealer_CRM_ID: 'lead_new', Middleware_ID: String(harness.leadRow().ROWID) } },
   ]);
+});
+
+// MG, 1 Dec 2026: a delivered lead with no outcome shows "Outcome Pending" (stored
+// value "No Outcome"). Mirrored on the local row, so MG's next sync of our own
+// write is not a change and sends the dealer nothing.
+test('delivery sets an empty Enquiry Outcome to Outcome Pending and mirrors it locally', async (t) => {
+  withFlag(t);
+  for (const empty of ['', '-None-', '(required)', null]) {
+    const harness = setupOutbound(t, { mapping: null, lead: { lead_status: 'Update Pending', sync_status: 'PENDING', enquiry_outcome: empty } });
+    harness.db.tables.integration_field_mappings.splice(0, Infinity, ...FIELD_PRESET);
+    harness.db.tables.integration_status_mappings.splice(0, Infinity, ...STATUS_PRESET);
+    fakeAdapter(t, { createLead: async () => ({ externalLeadId: 'lead_new', httpStatus: 201, raw: {} }) });
+    await crmIntegrationService.syncLeadToExternalCrm(harness.db.app, harness.integration, harness.leadRow());
+    assert.equal(harness.oemWrites[0].fields.Enquiry_Outcome, 'No Outcome', String(empty));
+    assert.equal(harness.db.tables.leads[0].enquiry_outcome, 'No Outcome', String(empty));
+    assert.equal(harness.db.tables.leads[0].lead_status, 'Not Contacted');
+  }
+});
+
+test('delivery never replaces an outcome MG already holds', async (t) => {
+  withFlag(t);
+  for (const outcome of ['Test Drive', 'Purchase', 'Lost', 'No Outcome', 'Outcome Not Required']) {
+    const harness = setupOutbound(t, { mapping: null, lead: { lead_status: 'Update Pending', sync_status: 'PENDING', enquiry_outcome: outcome } });
+    harness.db.tables.integration_field_mappings.splice(0, Infinity, ...FIELD_PRESET);
+    harness.db.tables.integration_status_mappings.splice(0, Infinity, ...STATUS_PRESET);
+    fakeAdapter(t, { createLead: async () => ({ externalLeadId: 'lead_new', httpStatus: 201, raw: {} }) });
+    await crmIntegrationService.syncLeadToExternalCrm(harness.db.app, harness.integration, harness.leadRow());
+    assert.equal(Object.hasOwn(harness.oemWrites[0].fields, 'Enquiry_Outcome'), false, outcome);
+    assert.equal(harness.db.tables.leads[0].enquiry_outcome, outcome);
+  }
 });
 
 test('a failed Dealer_CRM_ID / Middleware_ID write does not undo the delivery or the acknowledgement', async (t) => {
