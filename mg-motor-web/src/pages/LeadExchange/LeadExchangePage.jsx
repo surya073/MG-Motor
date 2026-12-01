@@ -289,6 +289,7 @@ export default function LeadExchangePage() {
   useUrlSearch(setSearch); // ?search= from the navbar search
   const [statusFilter, setStatusFilter] = useState("");
   const [dealerFilter, setDealerFilter] = useState("");
+  const [crmFilter, setCrmFilter] = useState("");
   const [pathFilter, setPathFilter] = useState("all");
   // Arriving from an Overview path card (?scenario=Unhappy%203) lands here
   // already narrowed to that exact scenario, on top of the broader
@@ -367,6 +368,7 @@ export default function LeadExchangePage() {
         search: debouncedSearch,
         status: statusFilter,
         dealerCode: dealerFilter,
+        crm: crmFilter,
         path: pathFilter,
         scenario: scenarioFilter,
         showRemoved,
@@ -398,7 +400,7 @@ export default function LeadExchangePage() {
   useEffect(() => {
     loadLeads();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageIndex, pageSize, debouncedSearch, statusFilter, dealerFilter, pathFilter, scenarioFilter, showRemoved, sortBy]);
+  }, [pageIndex, pageSize, debouncedSearch, statusFilter, dealerFilter, crmFilter, pathFilter, scenarioFilter, showRemoved, sortBy]);
 
   useEffect(() => {
     if (!columnMenuOpen) return undefined;
@@ -490,6 +492,13 @@ export default function LeadExchangePage() {
     [dealerOptions]
   );
 
+  // Connected CRM of the lead's dealer (Fusion SD, Dealer Studio, AutoPlay, ...),
+  // from the CRMs of dealers that have leads.
+  const crmDropdownOptions = useMemo(
+    () => [{ value: "", label: "All CRMs" }, ...(facets?.crms || []).map((crm) => ({ value: crm, label: crm }))],
+    [facets]
+  );
+
   // Specific-scenario filter options, derived from whichever scenario
   // labels actually appear among the loaded leads (same pattern as
   // statusDropdownOptions/dealerDropdownOptions above) — never a
@@ -537,6 +546,11 @@ export default function LeadExchangePage() {
     resetPage();
   };
 
+  const handleCrmChange = (value) => {
+    setCrmFilter(value);
+    resetPage();
+  };
+
   const handlePathFilterChange = (value) => {
     setPathFilter(value);
     resetPage();
@@ -557,7 +571,8 @@ export default function LeadExchangePage() {
     pathFilterActive &&
     !search.trim() &&
     !statusFilter &&
-    !dealerFilter;
+    !dealerFilter &&
+    !crmFilter;
 
   const clearPathFilters = () => {
     setScenarioFilter("");
@@ -785,6 +800,13 @@ export default function LeadExchangePage() {
                 value={dealerFilter}
                 onChange={handleDealerChange}
                 options={dealerDropdownOptions}
+              />
+
+              <Dropdown
+                ariaLabel="Filter by connected CRM"
+                value={crmFilter}
+                onChange={handleCrmChange}
+                options={crmDropdownOptions}
               />
 
               <Dropdown

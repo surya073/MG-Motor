@@ -338,6 +338,14 @@ function buildWhere(filters, { pathCondition, searchDealerCodes = [] } = {}) {
 
   if (filters.status) groups.push(cond(`lead_status = '${quote(filters.status)}'`));
   if (filters.dealerCode) groups.push(cond(`dealer_code = '${quote(filters.dealerCode)}'`));
+  // Connected CRM: its dealers, in IN lists of ID_CHUNK codes ORed together.
+  if (Array.isArray(filters.crmDealerCodes) && filters.crmDealerCodes.length) {
+    const chunks = [];
+    for (let i = 0; i < filters.crmDealerCodes.length; i += ID_CHUNK) {
+      chunks.push(inList('dealer_code', filters.crmDealerCodes.slice(i, i + ID_CHUNK)));
+    }
+    groups.push(or(...chunks));
+  }
   if (filters.showRemoved === false) groups.push(cond("sync_status IS NULL OR sync_status != 'Removed'", 0, 2));
   const from = DATE_ONLY.test(filters.fromDate || '') ? filters.fromDate : null;
   const to = DATE_ONLY.test(filters.toDate || '') ? filters.toDate : null;
@@ -433,6 +441,28 @@ async function fetchDealerCrms(catalystApp, codes) {
   return map;
 }
 
+// dealer_code -> connected CRM label, for every dealer with a CRM connection
+// (one dealer_integrations read; the table holds one small row per dealer).
+async function loadDealerCrmLabels(catalystApp) {
+  const rows = await runPaged(
+    catalystApp,
+    `SELECT dealer_code, crm_type, crm_name FROM ${DEALER_INTEGRATIONS_TABLE} ORDER BY ROWID`
+  );
+  const map = new Map();
+  rows.forEach((r) => {
+    const row = r[DEALER_INTEGRATIONS_TABLE];
+    const label = connectedCrmLabel(row);
+    if (row?.dealer_code && label && !map.has(row.dealer_code)) map.set(row.dealer_code, label);
+  });
+  return map;
+}
+
+/** The dealers connected to `crm` (a label such as "Fusion SD"; case-insensitive). */
+function dealerCodesForCrm(crmLabels, crm) {
+  const wanted = String(crm ?? '').trim().toLowerCase();
+  return [...crmLabels].filter(([, label]) => label.toLowerCase() === wanted).map(([code]) => code).sort();
+}
+
 // Names and CRMs for a set of leads, read together.
 async function fetchDealerDetails(catalystApp, codes) {
   const [names, crms] = await Promise.all([fetchDealerNames(catalystApp, codes), fetchDealerCrms(catalystApp, codes)]);
@@ -473,19 +503,31 @@ async function getLeadFacets(catalystApp, groups) {
     .map((code) => ({ code, name: names.get(code) || 'Unknown' }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
+  // The connected CRMs of dealers that have leads, for the Connected CRM filter.
+  // Best effort: without them the filter offers only "All CRMs".
+  let crms = [];
+  try {
+    const crmLabels = await loadDealerCrmLabels(catalystApp);
+    crms = [...new Set(dealerCodes.map((code) => crmLabels.get(code)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  } catch (err) {
+    logger.error('leadListService', 'Could not read dealer CRM connections for the Connected CRM filter', err);
+  }
+
   return {
     total,
     pathCounts,
     statuses: [...statuses].sort(),
     scenarios: [...labels],
     dealers,
+    crms,
   };
 }
 
 /**
  * One page of leads, filtered and sorted in the database.
  *
- * filters: search, status, dealerCode, path ('all'|'happy'|'unhappy'),
+ * filters: search, status, dealerCode, crm (connected CRM label, e.g. "Fusion SD"),
+ *   path ('all'|'happy'|'unhappy'),
  *   scenario, showRemoved (default true), sortBy ('recent'|'alpha'),
  *   fromDate / toDate (YYYY-MM-DD, project time, on CREATEDTIME).
  * paging: page (1-based), pageSize (default 50, max 200).
@@ -529,6 +571,12 @@ async function getLeadsPage(catalystApp, query = {}) {
   });
   // A path filter that no existing lead can satisfy.
   if (pathCondition === null) return emptyPage();
+
+  // Connected CRM filter: the dealers connected to it. None means no lead can match.
+  if (String(query.crm ?? '').trim()) {
+    filters.crmDealerCodes = dealerCodesForCrm(await loadDealerCrmLabels(catalystApp), query.crm);
+    if (filters.crmDealerCodes.length === 0) return emptyPage();
+  }
 
   const searchDealerCodes = String(filters.search || '').trim()
     ? await findDealerCodesByName(catalystApp, filters.search)
@@ -594,5 +642,5 @@ module.exports = {
   DEFAULT_PAGE_SIZE,
   MAX_PAGE_SIZE,
   FilterTooComplexError,
-  _test: { classifyTriple, buildWhere, buildPathCondition, normalizePaging, SORTS, MAX_ANDS, MAX_CHAIN, or, and, cond, loadTripleGroups, pathRuleCondition, scenarioRuleCondition, dealerSearchCodes: findDealerCodesByName },
+  _test: { classifyTriple, buildWhere, buildPathCondition, normalizePaging, SORTS, MAX_ANDS, MAX_CHAIN, or, and, cond, loadTripleGroups, pathRuleCondition, scenarioRuleCondition, dealerSearchCodes: findDealerCodesByName, loadDealerCrmLabels, dealerCodesForCrm },
 };

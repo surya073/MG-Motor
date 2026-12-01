@@ -67,7 +67,7 @@ router.get('/admin/dealers', requireAdminOrViewRole, async (req, res) => {
  * GET /admin/leads
  * -----------------------------------------------------------------------
  * With `page` and/or `pageSize` this returns ONE page, filtered and sorted in
- * the database (see leadListService): query params search, status, dealerCode,
+ * the database (see leadListService): query params search, status, dealerCode, crm,
  * path (all|happy|unhappy), scenario, showRemoved, sortBy (recent|alpha),
  * fromDate, toDate (YYYY-MM-DD), includeFacets. The response keeps the
  * existing `leads` / `count` fields and adds `pagination` (and `facets`).

@@ -333,3 +333,81 @@ test('Lead Exchange search also matches the MG Zoho lead id, MG Enquiry ID and d
   // With a dealer-name match too, the OR chain stays inside ZCQL's limit.
   assert.ok(buildWhere({ search: 'Werribee' }, { searchDealerCodes: ['302901', '302301'] }).includes("dealer_code IN ('302901', '302301')"));
 });
+
+// --- Connected CRM filter (1 Dec 2026) --------------------------------------
+
+const INTEGRATIONS = [
+  { dealer_code: 'F1', crm_type: 'FUSION_SD' },
+  { dealer_code: 'F2', crm_type: 'FUSION_SD' },
+  { dealer_code: 'S1', crm_type: 'DEALER_STUDIO' },
+  { dealer_code: 'A1', crm_type: 'AUTOPLAY' },
+  { dealer_code: 'G1', crm_type: 'GENERIC_REST', crm_name: 'Acme CRM' },
+];
+const integrationRows = (list = INTEGRATIONS) => list.map((row) => ({ dealer_integrations: row }));
+const isIntegrationScan = (sql) => sql.startsWith('SELECT dealer_code, crm_type, crm_name FROM dealer_integrations ORDER BY ROWID');
+
+test('the Connected CRM filter limits leads to the dealers connected to that CRM', async () => {
+  const base = standardResponder({ total: 1, rows: [leadRow(1, { dealer_code: 'F2' })] });
+  const app = fakeApp((sql) => (isIntegrationScan(sql) ? integrationRows() : base(sql)));
+  await leadList.getLeadsPage(app, { crm: 'fusion sd', status: 'Not Contacted' });
+
+  const where = whereOf(pageQuery(app));
+  assert.match(where, /dealer_code IN \('F1', 'F2'\)/);
+  assert.doesNotMatch(where, /'S1'|'A1'|'G1'/);
+  assert.match(where, /lead_status = 'Not Contacted'/, 'combines with the other filters');
+  assert.equal(whereOf(countQuery(app)), where, 'the count uses the same filter');
+});
+
+test('a CRM named by the dealer (generic connection) is filterable by that name', async () => {
+  const base = standardResponder({ total: 0 });
+  const app = fakeApp((sql) => (isIntegrationScan(sql) ? integrationRows() : base(sql)));
+  await leadList.getLeadsPage(app, { crm: 'Acme CRM' });
+  assert.match(whereOf(pageQuery(app)), /dealer_code IN \('G1'\)/);
+});
+
+test('a CRM no dealer is connected to returns an empty page without reading leads', async () => {
+  const app = fakeApp((sql) => (isIntegrationScan(sql) ? integrationRows() : []));
+  const result = await leadList.getLeadsPage(app, { crm: 'Nope CRM' });
+  assert.equal(result.pagination.total, 0);
+  assert.equal(pageQuery(app), undefined);
+});
+
+test('many dealers on one CRM are sent as ORed IN lists of 50 codes', async () => {
+  const many = Array.from({ length: 120 }, (_, i) => ({ dealer_code: `F${String(i).padStart(3, '0')}`, crm_type: 'FUSION_SD' }));
+  const base = standardResponder({ total: 0 });
+  const app = fakeApp((sql) => (isIntegrationScan(sql) ? integrationRows(many) : base(sql)));
+  await leadList.getLeadsPage(app, { crm: 'Fusion SD' });
+  const where = whereOf(pageQuery(app));
+  assert.equal((where.match(/dealer_code IN \(/g) || []).length, 3);
+  assert.equal((where.match(/'F\d{3}'/g) || []).length, 120);
+});
+
+test('without a CRM filter the dealer connections are not read for filtering', async () => {
+  const app = fakeApp(standardResponder({ total: 0 }));
+  await leadList.getLeadsPage(app, {});
+  assert.equal(app.queries.some(isIntegrationScan), false);
+});
+
+test('facets list the connected CRMs of dealers that have leads', async () => {
+  const app = fakeApp((sql) => {
+    if (sql.includes('GROUP BY dealer_code')) {
+      return ['F1', 'S1', 'G1', 'N1'].map((dealer_code) => ({ leads: { dealer_code } }));
+    }
+    if (isIntegrationScan(sql)) return integrationRows();
+    return [];
+  });
+  const facets = await leadList.getLeadFacets(app, []);
+  // A1 (AutoPlay) has no leads yet; N1 has no connection.
+  assert.deepEqual(facets.crms, ['Acme CRM', 'Dealer Studio', 'Fusion SD']);
+});
+
+test('facets still load when the dealer connections cannot be read', async () => {
+  const app = fakeApp((sql) => {
+    if (isIntegrationScan(sql)) throw new Error('read failed');
+    if (sql.includes('GROUP BY dealer_code')) return [{ leads: { dealer_code: 'F1' } }];
+    return [];
+  });
+  const facets = await leadList.getLeadFacets(app, []);
+  assert.deepEqual(facets.crms, []);
+  assert.equal(facets.dealers.length, 1);
+});
