@@ -142,8 +142,16 @@ test('payload rules: unreadable or missing marketing consent is sent as optIn fa
 test('update body keeps only what PATCH takes', () => {
   assert.deepEqual(
     toUpdateBody({ contact: { email: 'a@b.c' }, comments: 'x', uniqueIdentifier: 'Z1', origin: 'Api', dealerId: 1, privacyPolicyAccepted: true }),
-    { contact: { email: 'a@b.c' }, comments: 'x', privacyPolicyAccepted: true }
+    { contact: { email: 'a@b.c' }, comments: 'x' }
   );
+});
+
+// 1 Dec 2026: AutoPlay answered a PATCH carrying privacyPolicyAccepted: true with
+// HTTP 422 (only allowed once the customer's signature is captured in AutoPlay),
+// so every update of a consenting lead failed as Unhappy 2. Create still sends it.
+test('update body never carries privacyPolicyAccepted; a consent-only update is skipped', () => {
+  assert.equal(Object.hasOwn(toUpdateBody({ privacyPolicyAccepted: true, contact: { email: 'a@b.c' } }), 'privacyPolicyAccepted'), false);
+  assert.deepEqual(toUpdateBody({ privacyPolicyAccepted: true }), {});
 });
 
 // ------------------------------------------------------------------- adapter
@@ -252,6 +260,20 @@ test('updateLead with nothing patchable sends nothing', async (t) => {
   const result = await autoPlayAdapter.updateLead(app, integration(), '98765', { uniqueIdentifier: 'ZL1' });
   assert.equal(result.skipped, true);
   assert.equal(http.tokenCalls.length + http.apiCalls.length, 0);
+});
+
+test('updateLead: the PATCH never carries privacyPolicyAccepted (AutoPlay 422 without a signature)', async (t) => {
+  withCredentials(t);
+  const http = mockHttp(t, { api: () => ({ status: 200, data: { leadId: 13951132 } }) });
+  await autoPlayAdapter.updateLead(app, integration(), '13951132', {
+    'contact.email': 'jane@example.com', comments: 'x', privacyPolicyAccepted: true,
+  });
+  assert.equal(http.apiCalls.length, 1);
+  assert.deepEqual(JSON.parse(http.apiCalls[0].data), { contact: { email: 'jane@example.com' }, comments: 'x' });
+
+  const consentOnly = await autoPlayAdapter.updateLead(app, integration(), '13951132', { privacyPolicyAccepted: true });
+  assert.equal(consentOnly.skipped, true);
+  assert.equal(http.apiCalls.length, 1, 'a consent-only update sends nothing');
 });
 
 test('testConnection: a token from AutoPlay is a pass', async (t) => {

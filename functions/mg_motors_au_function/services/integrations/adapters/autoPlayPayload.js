@@ -33,7 +33,12 @@ const CAMPAIGN_KINDS = Object.freeze({ TEST_DRIVE: 'TEST_DRIVE' });
 // Keys a dealer mapping might produce that AutoPlay must never receive from MG.
 const KEYS_NEVER_SENT = Object.freeze(['status', 'progressId', 'progressName', 'source', 'campaign', 'dealerRef', 'yard']);
 // PATCH /api/v1/leads/{id} takes only these of the create fields (PatchLeadRequest).
-const UPDATE_KEYS = Object.freeze(['contact', 'comments', 'privacyPolicyAccepted']);
+// privacyPolicyAccepted is also a PatchLeadRequest field, but it is sent on
+// create only: AutoPlay refuses it on an update until the customer's signature
+// is captured in AutoPlay (HTTP 422 "privacyPolicyAccepted can only be set to
+// true once the customer's signature has been captured", 1 Dec 2026), and MG's
+// consent does not change after the lead is sent.
+const UPDATE_KEYS = Object.freeze(['contact', 'comments']);
 
 function norm(value) {
   return String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();

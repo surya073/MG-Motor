@@ -29,7 +29,9 @@ const { toUpdateBody } = require('./autoPlayPayload');
  *     LeadActionResponse { leadId, ... }; leadId is the external lead id.
  *     A uniqueIdentifier sent before returns the lead already created.
  *   - Update: PATCH /api/v1/leads/{id} with only the changed-field subset
- *     PatchLeadRequest takes (contact, comments, privacyPolicyAccepted).
+ *     PatchLeadRequest takes (contact, comments). privacyPolicyAccepted goes
+ *     on create only: AutoPlay refuses it on PATCH until it has the customer's
+ *     signature (HTTP 422).
  *   - Errors are RFC 7807 ProblemDetails { title, detail, status }.
  *   - Rate limit 1/second, 10/minute, 100/hour per credential: every request,
  *     the token request included, goes through autoPlayRateBudget first.
