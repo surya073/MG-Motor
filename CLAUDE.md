@@ -88,7 +88,20 @@ bugs). Key pieces:
 
 - `crmIntegrationService.js` — orchestrates outbound sync (MG lead → dealer) and classifies
   results into `lead_integrations` states: `PENDING`, `FAILED`, `FAILED_CRITICAL`, `SYNCED`,
-  `HELD`, `CONSENT_HOLD`, `SLA_BREACH`.
+  `HELD`, `CONSENT_HOLD`, `SLA_BREACH`. It is also the engine's single public entry point:
+  it re-exports the inbound functions and shared reads, so callers only require this file.
+  The engine is split into focused modules it imports (none of them require it back, so
+  keep it that way to avoid import cycles):
+  - `inboundLeadSyncService.js` — dealer webhooks → MG (resolve, apply, replay held events)
+  - `leadIntegrationState.js` — helpers both directions share (consent hold, held/retired
+    mappings, dealer action clock, integration availability)
+  - `integrationRepository.js` / `integrationTables.js` — dealer, integration and mapping
+    reads; table names and `safeQuoteForZcql`
+  - `dealerPushPolicy.js`, `outboundPayloadBuilder.js`, `oemFieldTranslation.js` — pure
+    rules: whether to push, the dealer payload, internal → MG Zoho field names
+  - `integrationLogService.js` — `integration_logs` writes and scenario classification
+  - `webhookEventStore.js` — inbound event dedupe, claim/lease and stored payloads
+  - `oemLeadWriteBack.js` — acknowledgement and activity dates written onto MG's lead
 - `leadSyncService.js` — inbound sync (dealer → MG) field ownership and status mapping.
 - `pathPolicyService.js` — classifies a lead event into one of the Happy/Unhappy scenario codes;
   `statusComponents()` matches dealer status strings by whole value, `/`-separated parts, and
