@@ -12,7 +12,7 @@
 const { cachedForRun } = require('./mappingRunCache');
 const {
   DEALERS_TABLE, DEALER_INTEGRATIONS_TABLE, FIELD_MAPPINGS_TABLE, STATUS_MAPPINGS_TABLE,
-  LEAD_INTEGRATIONS_TABLE, safeQuoteForZcql,
+  LEAD_INTEGRATIONS_TABLE, LEADS_TABLE, safeQuoteForZcql,
 } = require('./integrationTables');
 
 async function findDealerByCode(catalystApp, dealerCode) {
@@ -83,7 +83,25 @@ async function getStatusMappings(catalystApp, integrationId) {
   });
 }
 
+/** True when any lead is mapped to this integration (its CRM account cannot then change silently). */
+async function hasLinkedLeads(catalystApp, integrationId) {
+  const linked = await catalystApp.zcql().executeZCQLQuery(
+    `SELECT ROWID FROM ${LEAD_INTEGRATIONS_TABLE} WHERE integration_id = ${integrationId} LIMIT 1`
+  );
+  return linked.length > 0;
+}
+
+/** The dealer's local lead row for an MG lead id, or null. */
+async function findDealerLead(catalystApp, dealerCode, crmRecordId) {
+  const rows = await catalystApp.zcql().executeZCQLQuery(
+    `SELECT * FROM ${LEADS_TABLE} WHERE crm_record_id = '${safeQuoteForZcql(crmRecordId)}' AND dealer_code = '${safeQuoteForZcql(dealerCode)}' LIMIT 1`
+  );
+  return rows.length > 0 ? rows[0][LEADS_TABLE] : null;
+}
+
 module.exports = {
+  hasLinkedLeads,
+  findDealerLead,
   findDealerByCode,
   getIntegrationByDealerCode,
   getIntegrationsByDealerCode,

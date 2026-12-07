@@ -272,7 +272,19 @@ async function recordScenario(catalystApp, {
   }, { scenarioCode, notify, leadRow, reason });
 }
 
+/** A dealer's most recent integration_logs rows, newest first, with created_at. */
+async function recentLogsForDealer(catalystApp, dealerCode, limit) {
+  const rows = await catalystApp.zcql().executeZCQLQuery(
+    `SELECT * FROM ${INTEGRATION_LOGS_TABLE} WHERE dealer_code = '${safeQuoteForZcql(dealerCode)}' ORDER BY CREATEDTIME DESC LIMIT 0, ${limit}`
+  );
+  return rows.map((r) => {
+    const log = r[INTEGRATION_LOGS_TABLE];
+    return { ...log, created_at: log.CREATEDTIME };
+  });
+}
+
 module.exports = {
+  recentLogsForDealer,
   CONSENT_MISMATCH_ERROR_CODE,
   INVALID_DATA_ERROR_CODES,
   classifyLogScenario,

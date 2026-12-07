@@ -4,6 +4,8 @@ const express = require('express');
 const catalyst = require('zcatalyst-sdk-node');
 const logger = require('../utils/logger');
 const crmIntegrationService = require('../services/integrations/crmIntegrationService');
+const integrationRepository = require('../services/integrations/integrationRepository');
+const integrationLogService = require('../services/integrations/integrationLogService');
 const integrationAuthService = require('../services/integrations/integrationAuthService');
 const { findTargetFieldProblem, missingDeliveryMappingFields } = require('../services/integrations/leadMappingService');
 const { assertSafeUrl } = require('../services/integrations/adapters/genericRestAdapter');
@@ -26,11 +28,6 @@ const dealerListCache = require('../services/dealerListCache');
 const crypto = require('crypto');
 
 const router = express.Router();
-const LEADS_TABLE = 'leads';
-
-function safeQuoteForZcql(value) {
-  return String(value).replace(/'/g, "''");
-}
 
 function statusDirection(value) {
   const normalized = String(value || '').trim().toUpperCase();
@@ -300,10 +297,7 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
         }
       }
       if (identityChanged) {
-        const linked = await catalystApp.zcql().executeZCQLQuery(
-          `SELECT ROWID FROM lead_integrations WHERE integration_id = ${integration.ROWID} LIMIT 1`
-        );
-        if (linked.length) {
+        if (await integrationRepository.hasLinkedLeads(catalystApp, integration.ROWID)) {
           return res.status(409).json({
             error: 'CRM_ACCOUNT_MIGRATION_REQUIRED',
             message: 'This integration has linked leads. Verify the Zoho organization and migrate its lead mappings before changing the CRM account or refresh token.',
@@ -679,10 +673,7 @@ router.put('/:dealerCode/integration/mappings', requireAdminRole, async (req, re
       return res.status(400).json({ error: 'STATUS_MAPPING_INVALID' });
     }
     const fieldTable = catalystApp.datastore().table('integration_field_mappings');
-    const existingFieldRowsRaw = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM integration_field_mappings WHERE integration_id = ${integration.ROWID}`
-    );
-    const existingFieldRows = existingFieldRowsRaw.map((r) => r.integration_field_mappings);
+    const existingFieldRows = await crmIntegrationService.getFieldMappings(catalystApp, integration.ROWID);
     const incomingRowIds = new Set(validFieldMappings.filter((m) => m.ROWID).map((m) => String(m.ROWID)));
     const rowsToDelete = existingFieldRows.filter((r) => !incomingRowIds.has(String(r.ROWID)));
     const rowsToInsert = validFieldMappings.filter((m) => !m.ROWID);
@@ -734,10 +725,7 @@ router.put('/:dealerCode/integration/mappings', requireAdminRole, async (req, re
       await fieldTable.deleteRow(r.ROWID);
     }
     const statusTable = catalystApp.datastore().table('integration_status_mappings');
-    const existingStatusRowsRaw = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM integration_status_mappings WHERE integration_id = ${integration.ROWID}`
-    );
-    const existingStatusRows = existingStatusRowsRaw.map((r) => r.integration_status_mappings);
+    const existingStatusRows = await crmIntegrationService.getStatusMappings(catalystApp, integration.ROWID);
     const existingStatusById = new Map(existingStatusRows.map((row) => [String(row.ROWID), row]));
     const claimedExistingIds = new Set();
     const retainedExistingIds = new Set();
@@ -839,15 +827,7 @@ router.get('/:dealerCode/integration/logs', requireAdminOrViewRole, async (req, 
   const { dealerCode } = req.params;
   const limit = Math.min(parseInt(req.query.limit, 10) || 50, 200);
   try {
-    const rows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM integration_logs WHERE dealer_code = '${safeQuoteForZcql(dealerCode)}' ORDER BY CREATEDTIME DESC LIMIT 0, ${limit}`
-    );
-    res.json({
-      logs: rows.map((r) => {
-        const log = r.integration_logs;
-        return { ...log, created_at: log.CREATEDTIME }; 
-      }),
-    });
+    res.json({ logs: await integrationLogService.recentLogsForDealer(catalystApp, dealerCode, limit) });
   } catch (err) {
     logger.error('dealerCrmIntegrationRoutes', `GET logs failed for ${dealerCode}`, err);
     res.status(500).json({ error: 'INTERNAL_ERROR' });
@@ -863,13 +843,10 @@ router.post('/:dealerCode/integration/sync', requireAdminRole, async (req, res) 
     if (!integration) return res.status(404).json({ error: 'INTEGRATION_NOT_CONFIGURED' });
     if (integration.status === 'DISABLED') return res.status(400).json({ error: 'INTEGRATION_DISABLED' });
     if (!crmRecordId) return res.status(400).json({ error: 'INVALID_CRM_CONFIGURATION' });
-    const leadRows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM ${LEADS_TABLE} WHERE crm_record_id = '${safeQuoteForZcql(crmRecordId)}' AND dealer_code = '${safeQuoteForZcql(dealerCode)}' LIMIT 1`
-    );
-    if (leadRows.length === 0) {
+    const leadRow = await integrationRepository.findDealerLead(catalystApp, dealerCode, crmRecordId);
+    if (!leadRow) {
       return res.status(404).json({ error: 'LEAD_MAPPING_NOT_FOUND' });
     }
-    const leadRow = leadRows[0][LEADS_TABLE];
     const result = await crmIntegrationService.syncLeadToExternalCrm(catalystApp, integration, leadRow);
     res.json({ ok: true, result });
   } catch (err) {
@@ -877,13 +854,6 @@ router.post('/:dealerCode/integration/sync', requireAdminRole, async (req, res) 
     res.status(500).json({ error: err.code || 'INTERNAL_ERROR' });
   }
 });
-
-async function findDealerLead(catalystApp, dealerCode, crmRecordId) {
-  const rows = await catalystApp.zcql().executeZCQLQuery(
-    `SELECT * FROM ${LEADS_TABLE} WHERE crm_record_id = '${safeQuoteForZcql(crmRecordId)}' AND dealer_code = '${safeQuoteForZcql(dealerCode)}' LIMIT 1`
-  );
-  return rows.length > 0 ? rows[0][LEADS_TABLE] : null;
-}
 
 // C1: an admin links a lead the dealer accepted without returning an id
 // (ACK_UNRESOLVED) to the dealer's lead id, looked up in the dealer's CRM.
@@ -896,7 +866,7 @@ router.post('/:dealerCode/integration/link-lead', requireAdminRole, async (req, 
     if (!integration) return res.status(404).json({ error: 'INTEGRATION_NOT_CONFIGURED' });
     const leadId = String(externalLeadId || '').trim();
     if (!crmRecordId || !isValidLeadId(leadId)) return res.status(400).json({ error: 'INVALID_EXTERNAL_LEAD_ID' });
-    const leadRow = await findDealerLead(catalystApp, dealerCode, crmRecordId);
+    const leadRow = await integrationRepository.findDealerLead(catalystApp, dealerCode, crmRecordId);
     if (!leadRow) return res.status(404).json({ error: 'LEAD_MAPPING_NOT_FOUND' });
     const result = await crmIntegrationService.linkUnresolvedLead(catalystApp, integration, leadRow, leadId);
     res.json({ ok: true, result });
@@ -917,7 +887,7 @@ router.post('/:dealerCode/integration/replay', requireAdminRole, async (req, res
     if (!integration) return res.status(404).json({ error: 'INTEGRATION_NOT_CONFIGURED' });
     if (integration.status === 'DISABLED') return res.status(400).json({ error: 'INTEGRATION_DISABLED' });
     if (!crmRecordId) return res.status(400).json({ error: 'INVALID_CRM_CONFIGURATION' });
-    const leadRow = await findDealerLead(catalystApp, dealerCode, crmRecordId);
+    const leadRow = await integrationRepository.findDealerLead(catalystApp, dealerCode, crmRecordId);
     if (!leadRow) return res.status(404).json({ error: 'LEAD_MAPPING_NOT_FOUND' });
     const result = await crmIntegrationService.replayStoppedLead(catalystApp, integration, leadRow);
     res.json({ ok: true, result });
