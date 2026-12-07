@@ -99,7 +99,7 @@ test('the default status map covers every AutoPlay stage once, onto real, dealer
 });
 
 test('the Dealer CRM page default maps mirror the backend presets (field rows and inbound-only status rows)', () => {
-  const ui = fs.readFileSync(path.join(__dirname, '../../../mg-motor-web/src/pages/Dealers/DealerCRMConfig.jsx'), 'utf8');
+  const ui = fs.readFileSync(path.join(__dirname, '../../../mg-motor-web/src/pages/Dealers/crmConfig/constants.js'), 'utf8');
   const statusBlock = ui.slice(ui.indexOf('const AUTOPLAY_DEFAULT_STATUS_MAPPINGS'), ui.indexOf('const AUTOPLAY_BASE_URL'));
   const uiStatus = [...statusBlock.matchAll(/source_status: "([^"]+)", target_status: "([^"]+)", inbound_only: true/g)]
     .map(([, mg, dealer]) => ({ dealer_status: dealer, mg_status: mg }));

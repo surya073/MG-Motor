@@ -23,7 +23,7 @@ const { mapStatus, isInboundOnlyStatus } = require('../services/integrations/lea
 // -> dealer without claiming the reverse, so it cannot make "Open" ambiguous
 // coming back.
 
-// Mirrors FUSION_DEFAULT_STATUS_MAPPINGS in mg-motor-web DealerCRMConfig.jsx
+// Mirrors FUSION_DEFAULT_STATUS_MAPPINGS in mg-motor-web crmConfig/constants.js
 // (D1, extended to every MG status; answer to Q1, 13 Oct 2026).
 const FUSION_D1_PRESET = [
   { source_status: 'Not Contacted', target_status: 'Open' },

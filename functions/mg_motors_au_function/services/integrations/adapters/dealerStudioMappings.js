@@ -7,7 +7,7 @@
  * (Dealer Studio API mapping update, 2 Nov 2026), in the stored shape of
  * integration_field_mappings rows. It is the reference the Field Mapping
  * workbook is generated from and the tests assert against. The admin UI's
- * "Load Dealer Studio default map" button (DealerCRMConfig.jsx
+ * "Load Dealer Studio default map" button (crmConfig/constants.js
  * DEALER_STUDIO_DEFAULT_FIELD_MAPPINGS) mirrors it by hand, as the Fusion
  * presets do: the two deployables share no code.
  *

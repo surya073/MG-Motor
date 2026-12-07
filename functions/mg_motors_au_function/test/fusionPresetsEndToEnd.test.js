@@ -19,7 +19,7 @@ const crmIntegrationService = require('../services/integrations/crmIntegrationSe
 // every outbound happy path working: Happy 1 (create), Happy 5 (update) and
 // Happy 4 (recovery), with the payload Fusion displays.
 
-// Stored form of the field preset (DealerCRMConfig.jsx FUSION_DEFAULT_FIELD_MAPPINGS).
+// Stored form of the field preset (crmConfig/constants.js FUSION_DEFAULT_FIELD_MAPPINGS).
 const FIELD_PRESET = [
   ['enquiry_id', 'refID', 'string', true],
   ['first_name', 'contact.firstName', 'string', false],

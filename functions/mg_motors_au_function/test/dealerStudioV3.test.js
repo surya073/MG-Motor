@@ -772,7 +772,7 @@ test('nestDottedKeys: the shared helper keeps Fusion behaviour and refuses unsaf
 test('the admin UI default map mirrors dealerStudioMappings.js (the two deployables share no code)', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const jsx = fs.readFileSync(path.join(__dirname, '../../../mg-motor-web/src/pages/Dealers/DealerCRMConfig.jsx'), 'utf8');
+  const jsx = fs.readFileSync(path.join(__dirname, '../../../mg-motor-web/src/pages/Dealers/crmConfig/constants.js'), 'utf8');
   const block = (name) => jsx.slice(jsx.indexOf(`const ${name} = [`), jsx.indexOf('];', jsx.indexOf(`const ${name} = [`)));
   const fields = block('DEALER_STUDIO_DEFAULT_FIELD_MAPPINGS');
   const uiFields = [...fields.matchAll(/source_field: "([^"]+)", target_field: "([^"]+)", data_type: "([^"]+)", required: (true|false)/g)]

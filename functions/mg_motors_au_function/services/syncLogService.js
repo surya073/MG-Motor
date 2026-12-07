@@ -88,7 +88,7 @@ function classifyFailureMessage(message) {
 /**
  * Builds the ordered {code -> count} scenario breakdown for a run, using
  * only the aggregate counts and error list the caller already has —
- * mirrors resolveRowScenarios() in SyncLogsPage.jsx so the stored
+ * mirrors resolveRowScenarios() in SyncLogs/syncLogs/scenarios.js so the stored
  * summary and the frontend's own derivation agree.
  */
 function buildScenarioBreakdown({

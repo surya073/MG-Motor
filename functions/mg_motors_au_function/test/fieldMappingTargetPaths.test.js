@@ -116,7 +116,7 @@ test('Fusion SD: a target with an empty segment is refused', async (t) => {
 test('the Fusion preset and the AU008 Zoho mapping still save', async (t) => {
   const { save, useCrmType } = await setup(t, 'FUSION_SD');
 
-  // FUSION_DEFAULT_FIELD_MAPPINGS in mg-motor-web/src/pages/Dealers/DealerCRMConfig.jsx.
+  // FUSION_DEFAULT_FIELD_MAPPINGS in mg-motor-web/src/pages/Dealers/crmConfig/constants.js.
   const fusionPreset = [
     ['enquiry_id', 'refID'], ['customer_name', 'contact.firstName'], ['mobile_number', 'contact.phone'],
     ['email_address', 'contact.email'], ['postcode', 'contact.areaCode'], ['vehicle_model', 'requirement.model'],

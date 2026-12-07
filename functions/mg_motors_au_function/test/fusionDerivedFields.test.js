@@ -27,7 +27,7 @@ const { buildOutboundPayload, validateIntegrationConfiguration } = crmIntegratio
 // Walk In, from MG's lead source) and lead_origin (Manufacturer Lead). MG's
 // Nature of Enquiry goes to Source; the dealer code is no longer sent.
 
-// Mirrors FUSION_DEFAULT_FIELD_MAPPINGS in mg-motor-web DealerCRMConfig.jsx.
+// Mirrors FUSION_DEFAULT_FIELD_MAPPINGS in mg-motor-web crmConfig/constants.js.
 const FUSION_PRESET = [
   ['enquiry_id', 'refID', 'string', true],
   ['first_name', 'contact.firstName', 'string', false],

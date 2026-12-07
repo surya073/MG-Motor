@@ -2,7 +2,7 @@
 
 /**
  * The stored form of the Fusion presets an admin saves with "Load Fusion
- * default map" (DealerCRMConfig.jsx FUSION_DEFAULT_FIELD_MAPPINGS and
+ * default map" (crmConfig/constants.js FUSION_DEFAULT_FIELD_MAPPINGS and
  * FUSION_DEFAULT_STATUS_MAPPINGS, Batch 4), for integration ROWID 1000.
  * Two-way status rows are stored as one row per direction.
  */

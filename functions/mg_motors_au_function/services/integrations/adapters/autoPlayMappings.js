@@ -6,7 +6,7 @@
  * The default field mapping for AutoPlay (AutoPlay.Api 1.0.0
  * CreateLeadRequest / NestedContactRequest), in the stored shape of
  * integration_field_mappings rows. The admin UI's "Load AutoPlay default map"
- * button (DealerCRMConfig.jsx AUTOPLAY_DEFAULT_FIELD_MAPPINGS) mirrors it by
+ * button (crmConfig/constants.js AUTOPLAY_DEFAULT_FIELD_MAPPINGS) mirrors it by
  * hand: the two deployables share no code.
  *
  * Dotted targets ("contact.email") become nested objects when the request is
