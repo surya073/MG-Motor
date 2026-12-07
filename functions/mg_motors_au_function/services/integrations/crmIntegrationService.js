@@ -11,16 +11,15 @@ const integrationAlertService = require('./integrationAlertService');
 const { notifyAdmins } = require('../notificationService');
 const { buildLeadChangeNotification } = require('../leadChangeNotificationService');
 const oemCrmService = require('../zohoCrmService');
-const { oemReferenceFields } = require('./oemReferenceFields');
-const { parseProjectDateTime, parseUtcDateTime: parseUtcDate } = require('../../utils/projectTime');
+const { parseProjectDateTime } = require('../../utils/projectTime');
 const outboundSyncClaimService = require('./outboundSyncClaimService');
 const dashboardStats = require('../dashboardStatsService');
 const { withCrmApiLimit } = require('./crmApiConcurrencyLimiter');
 const { classifyDealerError, isRetryableClass } = require('./dealerErrorClassifier');
 const {
-  getOutboundRetryConfig, isFusionInboundV2Enabled, isInboundEventStoreEnabled, isSlaDealerActionClockEnabled,
-  isKeepOutboundRetryOnInboundEnabled, isDealerStudioNewLeadsOnly, isFusionSdNewLeadsOnly, isAutoPlayNewLeadsOnly,
-  isInboundStaleEventGuardEnabled, getFusionInboundEditFields, isDealerStudioActivityFollowUpEnabled,
+  getOutboundRetryConfig, isFusionInboundV2Enabled, isSlaDealerActionClockEnabled,
+  isKeepOutboundRetryOnInboundEnabled, isInboundStaleEventGuardEnabled,
+  isDealerStudioActivityFollowUpEnabled,
 } = require('../../config/env');
 const dealerActivityFollowUp = require('./dealerActivityFollowUp');
 const integrationAuthService = require('./integrationAuthService');
@@ -30,29 +29,41 @@ const {
   translateDealerStudioWebhook, mayApplyTestDriveOutcome, dropFormattingOnlyChanges, isOurProvider,
   RETAIL_ORDER_OUTCOME: DEALER_STUDIO_SALE_OUTCOME, DEFAULT_OUTCOME_TARGET: DEALER_STUDIO_OUTCOME_TARGET,
 } = require('./adapters/dealerStudioInbound');
-const { applyDealerStudioPayloadRules } = require('./adapters/dealerStudioPayload');
-const { applyAutoPlayPayloadRules, campaignFor: autoPlayCampaignFor } = require('./adapters/autoPlayPayload');
-const { cachedForRun } = require('./mappingRunCache');
 const sentPayloadSnapshot = require('./sentPayloadSnapshot');
 const dealerStatusService = require('./dealerStatusService');
 const leadActivityService = require('./leadActivityService');
-
-const DEALERS_TABLE = 'dealers';
-const DEALER_INTEGRATIONS_TABLE = 'dealer_integrations';
-const FIELD_MAPPINGS_TABLE = 'integration_field_mappings';
-const STATUS_MAPPINGS_TABLE = 'integration_status_mappings';
-const LEAD_INTEGRATIONS_TABLE = 'lead_integrations';
-const INTEGRATION_LOGS_TABLE = 'integration_logs';
-const WEBHOOK_EVENTS_TABLE = 'webhook_events';
-const LEADS_TABLE = 'leads';
-
-const CONSENT_MISMATCH_ERROR_CODE = 'CONSENT_MISMATCH';
+const { connectedCrmLabel } = require('./connectedCrmLabel');
+const {
+  PENDING_ENQUIRY_OUTCOME, acknowledgedLeadFields, deliveryAcknowledgementFields, isEmptyEnquiryOutcome, leadActivityDateFields, stampOemDealerIds, stampTestDriveDateOnly, testDriveDateChange,
+} = require('./oemLeadWriteBack');
+const {
+  checkAndRecordWebhookEvent, markWebhookEventStatus, usesInboundEventStore,
+} = require('./webhookEventStore');
+const {
+  CONSENT_MISMATCH_ERROR_CODE, classifyLogScenario, recordScenario, writeLog,
+} = require('./integrationLogService');
+const {
+  FUSION_LOST_DETAIL, fusionLostReasonFields, isZohoWritableInternalField, lostReasonChange, toZohoApiFields,
+} = require('./oemFieldTranslation');
+const {
+  buildOutboundPayload, validateIntegrationConfiguration,
+} = require('./outboundPayloadBuilder');
+const {
+  dealerPushFloor, isBeforeDealerStudioCutoff, isDealerPushPaused, isEnabled, newLeadSkipReason,
+} = require('./dealerPushPolicy');
+const {
+  DEALER_INTEGRATIONS_TABLE, LEAD_INTEGRATIONS_TABLE, INTEGRATION_LOGS_TABLE, WEBHOOK_EVENTS_TABLE, LEADS_TABLE,
+  safeQuoteForZcql,
+} = require('./integrationTables');
+const {
+  findDealerByCode, getIntegrationByDealerCode, getIntegrationsByDealerCode, getFieldMappings,
+  findLeadMappingForIntegration, getStatusMappings,
+} = require('./integrationRepository');
 
 // A dealer that has switched lead updates off for MG (Fusion 403
 // updates_not_enabled): the update is recorded as SKIPPED, not delivered.
 const DEALER_UPDATES_DISABLED = 'DEALER_UPDATES_DISABLED';
 const DEALER_UPDATES_DISABLED_MESSAGE = 'Update not applied: the dealer has switched lead updates off for MG';
-
 
 // Unhappy 3 — Dealer Unavailable escalation window. A ZOHO_TO_EXTERNAL_CRM
 // failure (Unhappy 1) that stays unresolved this long gets reclassified as
@@ -79,8 +90,6 @@ if (ESCALATION_WINDOW_MINUTES !== DEFAULT_ESCALATION_WINDOW_MINUTES) {
   );
 }
 const DEALER_UNAVAILABLE_LEAD_STATUS = 'Dealer Unavailable';
-const UNHAPPY_3_MESSAGE =
-  'The dealer integration failure has remained unresolved for more than 24 hours. The affected enquiry has been routed for critical escalation and manual follow-up.';
 
 // How far apart automatic retries are spaced while a lead is sitting in
 // FAILED/FAILED_CRITICAL — read by outboundRetryScheduler.js's sweep via
@@ -117,14 +126,6 @@ if (RETRY_INTERVAL_MINUTES !== DEFAULT_RETRY_INTERVAL_MINUTES) {
  * exist at the zohoCrmService boundary). Admin-configured field mappings map
  * FROM these internal names TO the external CRM's field names.
  */
-
-function safeQuoteForZcql(value) {
-  // Defensive escaping for values interpolated into ZCQL string literals
-  // below (dealer codes / lead ids are expected to be simple codes, but
-  // this guards against a stray apostrophe breaking the query or,
-  // worse, enabling injection).
-  return String(value).replace(/'/g, "''");
-}
 
 function resolveConsentValue(rawValue) {
   return pathPolicy.resolveBoolean(rawValue);
@@ -205,74 +206,6 @@ function summarizeResponseShape(value, depth = 4, prefix = '') {
     const path = prefix ? `${prefix}.${key}` : key;
     const nested = summarizeResponseShape(value[key], depth - 1, path);
     return nested.length > 0 ? nested : [path];
-  });
-}
-
-async function findDealerByCode(catalystApp, dealerCode) {
-  const rows = await catalystApp.zcql().executeZCQLQuery(
-    `SELECT * FROM ${DEALERS_TABLE} WHERE dealer_code = '${safeQuoteForZcql(dealerCode)}' LIMIT 1`
-  );
-  return rows.length > 0 ? rows[0][DEALERS_TABLE] : null;
-}
-
-async function getIntegrationByDealerCode(catalystApp, dealerCode) {
-  const rows = await catalystApp.zcql().executeZCQLQuery(
-    `SELECT * FROM ${DEALER_INTEGRATIONS_TABLE} WHERE dealer_code = '${safeQuoteForZcql(dealerCode)}' LIMIT 1`
-  );
-  return rows.length > 0 ? rows[0][DEALER_INTEGRATIONS_TABLE] : null;
-}
-
-/**
- * Every dealer integration, keyed by dealer_code (the first row by ROWID when a
- * code repeats). The table holds one row per onboarded dealer, so a sweep that
- * needs many dealers' integrations reads it once instead of once per dealer:
- * the routing-hold sweep looked up ~124 dealer codes per run, almost all of
- * them dealers with no integration (27 Oct 2026).
- */
-async function getIntegrationsByDealerCode(catalystApp) {
-  const byCode = new Map();
-  const PAGE = 300; // ZCQL's row cap per query
-  for (let offset = 0; ; offset += PAGE) {
-    const rows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM ${DEALER_INTEGRATIONS_TABLE} ORDER BY ROWID ASC LIMIT ${offset + 1}, ${PAGE}`
-    );
-    for (const row of rows) {
-      const integration = row[DEALER_INTEGRATIONS_TABLE];
-      if (integration && !byCode.has(integration.dealer_code)) byCode.set(integration.dealer_code, integration);
-    }
-    if (rows.length < PAGE) return byCode;
-  }
-}
-
-// Read once per dealer per sweep when MAPPING_CACHE_PER_RUN is on (Batch 9a).
-async function getFieldMappings(catalystApp, integrationId) {
-  return cachedForRun('field', integrationId, async () => {
-    const rows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM ${FIELD_MAPPINGS_TABLE} WHERE integration_id = ${integrationId}`
-    );
-    return rows.map((r) => r[FIELD_MAPPINGS_TABLE]);
-  });
-}
-
-/**
- * Looks a lead_integrations row up scoped to BOTH the lead and the
- * integration. zoho_lead_id is not unique on that table, so the previous
- * unscoped `WHERE zoho_lead_id = ...  LIMIT 1` could hand back a
- * different dealer's mapping for the same MG lead.
- */
-async function findLeadMappingForIntegration(catalystApp, integration, zohoLeadId) {
-  const rows = await catalystApp.zcql().executeZCQLQuery(
-    `SELECT * FROM ${LEAD_INTEGRATIONS_TABLE} WHERE zoho_lead_id = '${safeQuoteForZcql(zohoLeadId)}' AND integration_id = ${integration.ROWID} LIMIT 1`
-  );
-  return rows.length > 0 ? rows[0][LEAD_INTEGRATIONS_TABLE] : null;
-}
-
-async function getStatusMappings(catalystApp, integrationId) {
-  return cachedForRun('status', integrationId, async () => {
-    const rows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM ${STATUS_MAPPINGS_TABLE} WHERE integration_id = ${integrationId}`
-    );
-    return rows.map((r) => r[STATUS_MAPPINGS_TABLE]);
   });
 }
 
@@ -527,151 +460,6 @@ async function handleConsentMismatch(catalystApp, integration, leadRow, zohoLead
  * NOT re-fetch or re-shape anything here.
  */
 
-
-
-
-const FUSION_LOST_STATUSES = new Set(['lost', 'prospect lost']);
-
-/**
- * Fusion SD only (audit H1, FUSION_REMEDIATION_PLAN.md Batch 4):
- * - a boolean field goes out as true or false; an unknown or unreadable
- *   value is left out, which Fusion records as "unstated", never as false;
- * - a create leaves out optional fields that are empty (an update still
- *   sends them: clearing a value is Batch 10's change);
- * - lostReason goes out only with a lost status, which is the only time
- *   Fusion applies it, and only when it has a value.
- */
-function applyFusionPayloadRules(payload, fieldMappings, operation) {
-  fieldMappings
-    .filter((mapping) => mapping.data_type === 'boolean' && Object.hasOwn(payload, mapping.target_field))
-    .forEach((mapping) => {
-      const value = leadMappingService.parseTriState(payload[mapping.target_field]);
-      if (value === undefined) delete payload[mapping.target_field];
-      else payload[mapping.target_field] = value;
-    });
-
-  if (operation === 'CREATE_LEAD') {
-    Object.keys(payload).forEach((key) => {
-      const value = payload[key];
-      if (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) {
-        delete payload[key];
-      }
-    });
-  }
-
-  if (Object.hasOwn(payload, 'lostReason')) {
-    const statusField = fieldMappings.find((mapping) => mapping.source_field === 'lead_status')?.target_field;
-    const fusionStatus = statusField ? pathPolicy.normalizeStatus(payload[statusField]) : '';
-    if (!FUSION_LOST_STATUSES.has(fusionStatus) || !String(payload.lostReason ?? '').trim()) {
-      delete payload.lostReason;
-    }
-  }
-  return payload;
-}
-
-function buildOutboundPayload(leadRow, fieldMappings, statusMappings, { crmType, operation } = {}) {
-  // lead_status must be transformed exactly once, into the target field
-  // selected by the admin. The previous implementation first copied the
-  // raw value through the field map and then wrote the translated value to
-  // a hard-coded `status` key, producing two contradictory fields.
-  const normalizedLead = {
-    ...leadRow,
-    // The workbook calls this Inquiry ID. Some existing MG rows only
-    // have Zoho's immutable record id, which is still a safe idempotency
-    // key and must not make an otherwise valid enquiry disappear.
-    enquiry_id: leadRow.enquiry_id || leadRow.crm_record_id,
-    // Computed sources a field mapping may use (enquiry_channel,
-    // lead_origin); unused unless a mapping names them.
-    ...leadMappingService.deriveSourceFields(leadRow),
-  };
-  const payload = leadMappingService.mapZohoLeadToExternal(
-    normalizedLead,
-    fieldMappings,
-    { excludeSourceFields: ['lead_status'] }
-  );
-  const statusFieldMapping = fieldMappings.find((mapping) => mapping.source_field === 'lead_status');
-  // Update Pending, Dealer Unavailable and Unattended Alert are MG-only
-  // workflow states. The approved register gives them no dealer value, so
-  // inventing one would either fail the dealer picklist or falsely imply a
-  // dealer action. The configured status field is still required so inbound
-  // dealer lifecycle values can be identified and translated. A status mapped
-  // only dealer -> MG (inbound-only) has no dealer value either.
-  if (
-    leadRow.lead_status &&
-    statusFieldMapping &&
-    !pathPolicy.isMgOnlyStatusFor(leadRow.lead_status, crmType) &&
-    !leadMappingService.isInboundOnlyStatus(leadRow.lead_status, statusMappings)
-  ) {
-    payload[statusFieldMapping.target_field] = leadMappingService.mapStatus(
-      leadRow.lead_status,
-      statusMappings,
-      'ZOHO_TO_EXTERNAL'
-    );
-  }
-
-  // Lead outcome (CRM fields for Exchange, Fusion SD Map, 28 Oct 2026): an
-  // order outcome is Won at Fusion and a Lost outcome is Lost, whatever the
-  // lead's status maps to. Test Drive and Outcome Pending leave the status.
-  const outcomeStatus = crmType === 'FUSION_SD' && FUSION_OUTCOME_STATUS[String(leadRow.enquiry_outcome || '').trim().toLowerCase()];
-  if (outcomeStatus && statusFieldMapping) payload[statusFieldMapping.target_field] = outcomeStatus;
-
-  if (crmType === 'FUSION_SD') applyFusionPayloadRules(payload, fieldMappings, operation);
-  if (crmType === 'DEALER_STUDIO') return applyDealerStudioPayloadRules(payload, normalizedLead, fieldMappings);
-  if (crmType === 'AUTOPLAY') return applyAutoPlayPayloadRules(payload, normalizedLead, fieldMappings);
-  return payload;
-}
-
-// MG's labels and stored values (Retail Order = Purchase, On-Sold Demo =
-// On-Sold; MG Leads.Enquiry_Outcome, 28 Oct 2026).
-const FUSION_OUTCOME_STATUS = Object.freeze({
-  'retail order': 'Won',
-  purchase: 'Won',
-  'fleet order': 'Won',
-  'on-sold demo': 'Won',
-  'on-sold': 'Won',
-  lost: 'Lost',
-});
-
-function validateIntegrationConfiguration(integration, fieldMappings, statusMappings, leadStatus) {
-  const missingConfig = [];
-  if (!integration?.base_url) missingConfig.push('base_url');
-  if (!integration?.create_lead_endpoint) missingConfig.push('create_lead_endpoint');
-  // Fusion SD and Dealer Studio derive their update path from the create
-  // endpoint (the adapters' updatePath), so they never use this field.
-  if (!integration?.update_lead_endpoint && !['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY'].includes(integration?.crm_type)) {
-    missingConfig.push('update_lead_endpoint');
-  }
-  // AutoPlay: the dealer's AutoPlay dealer and Test Drive campaign ids are sent
-  // with every lead (autoPlayAdapter.dealerIds).
-  if (integration?.crm_type === 'AUTOPLAY') {
-    if (!/^\d+$/.test(String(integration.autoplay_dealer_id ?? '').trim())) missingConfig.push('autoplay_dealer_id');
-    if (!/^\d+$/.test(String(integration.autoplay_campaign_id ?? '').trim())) missingConfig.push('autoplay_campaign_id');
-  }
-
-  const configuredSources = new Set(
-    fieldMappings
-      .filter((row) => row.source_field && row.target_field)
-      .map((row) => row.source_field)
-  );
-  leadMappingService.missingDeliveryMappingFields([...configuredSources], integration?.crm_type).forEach((field) => {
-    missingConfig.push(`field:${field}`);
-  });
-
-  if (
-    leadStatus &&
-    !pathPolicy.isMgOnlyStatusFor(leadStatus, integration?.crm_type) &&
-    !leadMappingService.isInboundOnlyStatus(leadStatus, statusMappings)
-  ) {
-    try {
-      leadMappingService.mapStatus(leadStatus, statusMappings, 'ZOHO_TO_EXTERNAL');
-    } catch (_) {
-      missingConfig.push(`status:${leadStatus}`);
-    }
-  }
-
-  return { valid: missingConfig.length === 0, missingConfig };
-}
-
 async function setLeadSyncState(catalystApp, leadRow, syncStatus) {
   if (!leadRow?.ROWID) return;
   try {
@@ -736,13 +524,6 @@ async function holdOutboundLead(catalystApp, integration, leadRow, {
   return { skipped: true, held: true, reason: errorCode, scenarioCode };
 }
 
-function isEnabled(value) {
-  return !(
-    value === false || value === 0 ||
-    String(value).toLowerCase() === 'false' || String(value) === '0'
-  );
-}
-
 // Reject obsolete work without changing the current owner's lead state or badge.
 async function retireObsoleteMapping(catalystApp, integration, leadId, reason) {
   const mapping = await findLeadMappingForIntegration(catalystApp, integration, leadId);
@@ -767,95 +548,6 @@ function integrationUnavailable(integration, direction) {
   return !integration || integration.integration_type !== 'EXTERNAL_CRM'
     || ['NOT_CONFIGURED', 'CONFIGURING', 'DISABLED'].includes(integration.status)
     || !isEnabled(integration[`${direction}_enabled`]);
-}
-
-/**
- * When the lead was created at MG, as a Date, or null when unknown.
- * `assigned_date` holds the CRM's real Created_Time, stored in UTC. A row that has
- * none falls back to the row's own CREATEDTIME (project time, in PROJECT_TIMEZONE,
- * with a trailing :ms).
- */
-function leadCreatedAt(leadRow) {
-  const assigned = parseUtcDate(leadRow?.assigned_date);
-  if (assigned) return assigned;
-  return parseProjectDateTime(leadRow?.CREATEDTIME);
-}
-
-/**
- * When this dealer was connected, as a Date, or null if unknown.
- * `connected_at` (UTC, written by the code) wins when present: it survives a copy of
- * the data to another project, where the row's CREATEDTIME becomes the copy time.
- * Otherwise the row's own CREATEDTIME (project time, in PROJECT_TIMEZONE, with a
- * trailing :ms).
- */
-function dealerConnectedAt(integration) {
-  const explicit = parseUtcDate(integration?.connected_at);
-  if (explicit) return explicit;
-  return parseProjectDateTime(integration?.CREATEDTIME);
-}
-
-/**
- * Dealer Studio (DEALER_STUDIO_NEW_LEADS_ONLY), Fusion SD (FUSION_SD_NEW_LEADS_ONLY) and AutoPlay
- * (AUTOPLAY_NEW_LEADS_ONLY), all on by default: true for a lead
- * created before this dealer was connected, so a dealer's earlier leads are never
- * pushed, whichever day it is connected. A lead or dealer with no readable date is
- * not blocked.
- */
-function isBeforeDealerStudioCutoff(integration, leadRow, enabled) {
-  const type = integration?.crm_type;
-  const newLeadsOnly = { DEALER_STUDIO: isDealerStudioNewLeadsOnly, FUSION_SD: isFusionSdNewLeadsOnly, AUTOPLAY: isAutoPlayNewLeadsOnly }[type];
-  if (!newLeadsOnly) return false;
-  const on = enabled === undefined ? newLeadsOnly() : enabled;
-  if (!on) return false;
-  const connectedAt = dealerConnectedAt(integration);
-  const created = leadCreatedAt(leadRow);
-  return connectedAt !== null && created !== null && created < connectedAt;
-}
-
-/**
- * The per-dealer "push leads" switch (dealer_integrations.push_enabled). A row with
- * no value is ON, so a dealer that was never switched off behaves as before.
- */
-function isDealerPushPaused(integration) {
-  return !isEnabled(integration?.push_enabled);
-}
-
-/**
- * When the push was last resumed with "skip the queued leads"
- * (dealer_integrations.push_from_at, UTC): leads created before it are not sent.
- */
-function dealerPushFrom(integration) {
-  const value = String(integration?.push_from_at || '').trim();
-  if (!value) return null;
-  const parsed = new Date(`${value.replace(' ', 'T').slice(0, 19)}Z`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-/**
- * The earliest creation time of a lead that may still be waiting for this dealer:
- * the later of the dealer's connect time and its last "skip the queued leads".
- */
-function dealerPushFloor(integration) {
-  const times = [dealerConnectedAt(integration), dealerPushFrom(integration)].filter(Boolean);
-  return times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
-}
-
-/**
- * Why a lead that is not yet in the dealer CRM must not be created there now, or
- * null. DEALER_PUSH_PAUSED: the dealer's switch is off. Before-cutoff reasons: it
- * was created before the dealer connected, or before the last resume that skipped
- * the queue. AUTOPLAY_NO_CAMPAIGN: AutoPlay has no campaign for its enquiry type.
- */
-function newLeadSkipReason(integration, leadRow) {
-  if (isDealerPushPaused(integration)) return 'DEALER_PUSH_PAUSED';
-  if (isBeforeDealerStudioCutoff(integration, leadRow)) return 'DEALER_STUDIO_BEFORE_CUTOFF';
-  // AutoPlay takes leads only for the campaigns it has given us (Book a Test
-  // Drive so far; MG, 26 Nov 2026). Any other enquiry type is not created there.
-  if (integration?.crm_type === 'AUTOPLAY' && !autoPlayCampaignFor(leadRow)) return 'AUTOPLAY_NO_CAMPAIGN';
-  const from = dealerPushFrom(integration);
-  const created = leadCreatedAt(leadRow);
-  if (from && created && created < from) return 'BEFORE_PUSH_RESUME';
-  return null;
 }
 
 async function syncLeadToExternalCrm(catalystApp, integration, leadRow) {
@@ -1154,176 +846,6 @@ async function recordUnresolvedAcknowledgement(catalystApp, integration, leadRow
   }, { scenarioCode: 'Unhappy 11', notify: true, leadRow, reason });
 
   return { skipped: true, reason: 'ACK_UNRESOLVED', scenarioCode: 'Unhappy 11' };
-}
-
-// What MG records when a dealer has accepted the lead (Happy 1): the dealer
-// acknowledgement, and MG's "Lead Exchanged" checkbox (MG, 28 Oct 2026).
-// Connected_CRM (MG Leads Exchange Activity) names the dealer's CRM provider.
-const { connectedCrmLabel } = require('./connectedCrmLabel');
-
-// A delivered lead with no outcome yet shows "Outcome Pending" in MG (1 Dec 2026).
-// MG's Enquiry_Outcome picklist stores that label as "No Outcome" (read from MG's
-// live field metadata). An outcome MG or the dealer already set is never replaced;
-// "-None-" and the "(required)" placeholder count as no outcome. A later dealer
-// outcome (Test Drive, Retail Order, Lost) still replaces it: "no outcome" is in
-// OPEN_ENQUIRY_OUTCOMES and in the Dealer Studio test-drive open set.
-const PENDING_ENQUIRY_OUTCOME = 'No Outcome';
-const EMPTY_ENQUIRY_OUTCOMES = new Set(['', '-none-', '(required)']);
-
-function isEmptyEnquiryOutcome(value) {
-  return EMPTY_ENQUIRY_OUTCOMES.has(String(value ?? '').trim().toLowerCase());
-}
-
-/**
- * The fields written to MG's lead when it is delivered to the dealer. With the
- * lead (`leadRow`), an empty Enquiry_Outcome is set to Outcome Pending; without
- * it the outcome is left alone.
- */
-function deliveryAcknowledgementFields(integration, leadRow) {
-  const connectedCrm = connectedCrmLabel(integration);
-  return {
-    Lead_Status: 'Not Contacted',
-    Lead_Exchanged: true,
-    ...(connectedCrm ? { Connected_CRM: connectedCrm } : {}),
-    ...(leadRow && isEmptyEnquiryOutcome(leadRow.enquiry_outcome) ? { Enquiry_Outcome: PENDING_ENQUIRY_OUTCOME } : {}),
-  };
-}
-
-// The same write mirrored onto the local leads row, so MG's next sync sees no
-// change and does not send the dealer an update for our own write-back.
-function acknowledgedLeadFields(acknowledgement) {
-  return {
-    lead_status: acknowledgement.Lead_Status,
-    ...(acknowledgement.Enquiry_Outcome ? { enquiry_outcome: acknowledgement.Enquiry_Outcome } : {}),
-  };
-}
-
-// MG's Leads module also holds the dealer's own lead id (Dealer_CRM_ID) and this
-// middleware's lead id (Middleware_ID, the ROWID of the lead in the leads table),
-// so MG staff can find the same lead on both sides (field names: oemReferenceFields.js).
-// Best effort and written apart from the acknowledgement: if MG's field names are
-// wrong or the write fails, delivery and the "Lead Exchanged" write-back still stand.
-async function stampOemDealerIds(zohoLeadId, externalLeadId, leadRowId) {
-  const fields = oemReferenceFields({ dealerCrmId: externalLeadId, middlewareId: leadRowId });
-  if (Object.keys(fields).length === 0) return;
-  try {
-    await oemCrmService.updateOemLead(zohoLeadId, fields);
-  } catch (err) {
-    logger.error('crmIntegrationService', `Could not write Dealer_CRM_ID / Middleware_ID to MG lead ${zohoLeadId}`, err);
-  }
-}
-
-// MG's date fields are plain dates; the dealers and MG operate on Australian time.
-function mgToday(now = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(now);
-}
-
-/**
- * Leads Exchange Activity dates, stamped when a dealer's update is applied to MG:
- *  - First_Action_Date: the first real dealer action, a status move or an
- *    enquiry outcome (see isFirstActionUpdate); a plain field edit is not one;
- *  - Test_Drive_Date: when the Enquiry Outcome becomes Test Drive, dated when the
- *    dealer's test drive happened if the webhook said (testDriveAt), else the event day;
- *  - Sold_Date (Closed Date): when the outcome becomes a closing one (see CLOSED_OUTCOMES).
- * Each is written once: skipped if MG already holds a value. Best effort: if MG's
- * record cannot be read, nothing is stamped and the dealer update still applies.
- */
-// Closed Date (Sold_Date): the outcome becomes retail (Purchase), on-sold demo, fleet,
-// lost or outcome not required; a Lost Lead status closes the lead too.
-const CLOSED_OUTCOMES = new Set(['purchase', 'retail order', 'on-sold', 'on-sold demo', 'fleet order', 'lost', 'outcome not required']);
-
-// An outcome that is still open records no action (MG Leads.Enquiry_Outcome).
-const OPEN_ENQUIRY_OUTCOMES = new Set(['', '-none-', '(required)', 'outcome pending', 'no outcome']);
-
-// First Action Date marks a real dealer action on the lead (MG weekly check-in,
-// Nov 2026): a status move such as Contacted, Follow-up or Lost, or an enquiry
-// outcome such as Test Drive or Purchase. A plain field edit, such as fixing a
-// name, phone number or model, is not an action. Neither is a status that still
-// means waiting for the dealer (Not Contacted, Update Pending) or an MG-only one.
-function isFirstActionUpdate(internalUpdate) {
-  const update = internalUpdate || {};
-  const status = String(update.lead_status ?? '').trim();
-  const statusAction = status !== ''
-    && status.toLowerCase() !== '-none-'
-    && !pathPolicy.isWaitingForDealerActionStatus(status)
-    && !pathPolicy.isOemOnlyStatus(status);
-  const outcomeAction = !OPEN_ENQUIRY_OUTCOMES.has(String(update.enquiry_outcome ?? '').trim().toLowerCase());
-  return statusAction || outcomeAction;
-}
-
-// MG's Test Drive Date: the day (in Australian time) the dealer's test drive
-// happened, when the webhook carried it and it is not in the future; else null.
-function testDriveDay(testDriveAt, now) {
-  if (!(testDriveAt instanceof Date) || Number.isNaN(testDriveAt.getTime())) return null;
-  if (testDriveAt.getTime() > now.getTime() + 24 * 60 * 60 * 1000) return null;
-  return mgToday(testDriveAt);
-}
-
-/**
- * Dealer Studio re-posts the whole cluster, so a Completed test drive keeps arriving
- * after the lead became an order (or Lost), when nothing else in the post changes MG.
- * MG's Test Drive Date is then filled on its own, once, when it is still empty and
- * the drive says when it happened (a re-post's own time is not the drive's day).
- * Returns null when there is nothing to write. Never fails the webhook.
- */
-async function stampTestDriveDateOnly(catalystApp, {
-  integration, mapping, externalLeadId, externalRecord, existingLeadRow, requestReference, zohoCrmService,
-}) {
-  if (integration.crm_type !== 'DEALER_STUDIO' || externalRecord?.[TEST_DRIVE_COMPLETED] !== true) return null;
-  // An open outcome would have taken Test Drive itself (and its date) on the normal path.
-  if (OPEN_ENQUIRY_OUTCOMES.has(String(existingLeadRow?.enquiry_outcome ?? '').trim().toLowerCase())) return null;
-  const driveDay = testDriveDay(pathPolicy.parseTimestamp(externalRecord[TEST_DRIVE_AT]), new Date());
-  if (!driveDay) return null;
-  try {
-    const [record] = await zohoCrmService.fetchOemLeadsByIds([mapping.zoho_lead_id]);
-    if (!record || record.Test_Drive_Date) return null;
-    await zohoCrmService.updateOemLead(mapping.zoho_lead_id, { Test_Drive_Date: driveDay });
-    await writeLog(catalystApp, {
-      integration_id: integration.ROWID,
-      dealer_code: integration.dealer_code,
-      direction: 'EXTERNAL_CRM_TO_ZOHO',
-      operation: 'UPDATE_LEAD',
-      zoho_lead_id: mapping.zoho_lead_id,
-      external_lead_id: externalLeadId,
-      status: 'SUCCESS',
-      request_reference: requestReference,
-      field_changes: JSON.stringify([testDriveDateChange(driveDay)]),
-    }, { scenarioCode: 'Happy 5', leadRow: existingLeadRow });
-    return { ok: true, reason: 'TEST_DRIVE_DATE_UPDATED', zohoLeadId: mapping.zoho_lead_id };
-  } catch (err) {
-    logger.error('crmIntegrationService', `Could not fill the Test Drive Date for lead ${mapping.zoho_lead_id}`, err);
-    return null;
-  }
-}
-
-// The lead timeline entry for a Test Drive Date the dealer's test drive filled in.
-function testDriveDateChange(day) {
-  return { field: 'test_drive_date', from: '', to: day, source: 'DEALER_STUDIO_TEST_DRIVE' };
-}
-
-async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, now = new Date(), { testDriveAt = null, firstActionAt = null, testDriveCompleted = false } = {}) {
-  const firstAction = isFirstActionUpdate(internalUpdate);
-  const outcome = String(internalUpdate?.enquiry_outcome || '').trim().toLowerCase();
-  // A Dealer Studio post with a Completed test drive dates it even when its outcome
-  // is a sale (Retail Order) or the drive's outcome could not move MG backwards.
-  const testDrive = outcome === 'test drive' || testDriveCompleted === true;
-  const closed = CLOSED_OUTCOMES.has(outcome) || internalUpdate?.lead_status === 'Lost Lead';
-  if (!firstAction && !testDrive && !closed) return {};
-  try {
-    const [record] = await crmService.fetchOemLeadsByIds([zohoLeadId]);
-    if (!record) return {};
-    const today = mgToday(now);
-    return {
-      // A dealer activity dates the first action by when it happened (testDriveDay's
-      // rules: a readable time not in the future), else the event day.
-      ...(firstAction && !record.First_Action_Date ? { First_Action_Date: testDriveDay(firstActionAt, now) || today } : {}),
-      ...(testDrive && !record.Test_Drive_Date ? { Test_Drive_Date: testDriveDay(testDriveAt, now) || today } : {}),
-      ...(closed && !record.Sold_Date ? { Sold_Date: today } : {}),
-    };
-  } catch (err) {
-    logger.error('crmIntegrationService', `Could not read activity dates for lead ${zohoLeadId}; not stamped`, err);
-    return {};
-  }
 }
 
 /**
@@ -1824,387 +1346,6 @@ async function attemptExternalCrmSync(catalystApp, integration, leadRow, zohoLea
     logger.error('crmIntegrationService', `syncLeadToExternalCrm failed for dealer ${integration.dealer_code}`, err);
     throw err;
   }
-}
-
-/**
- * Internal field name -> Zoho CRM API field name, for the ONE direction
- * that actually touches zohoCrmService.updateOemLead(). This is
- * separate from admin-configurable integration_field_mappings (which
- * maps internal <-> external dealer CRM) — this map is fixed, since our
- * own `leads` table shape and Zoho's OEM_Leads API field names are both
- * fixed by leadSyncService.js / zohoCrmService.js, not admin-configurable.
- */
-const INTERNAL_FIELD_TO_ZOHO_API_FIELD = {
-  dealer_code: 'Franchise_Code',
-  // customer_name is deliberately ABSENT — it is a derived field, not a
-  // real one. fetchOemLeads reads First_Name/Last_Name and
-  // mapCrmRecordToLeadRow joins them; there is no Customer_Name field on
-  // MG's Leads module, so the previous `customer_name: 'Customer_Name'`
-  // entry wrote to a field that does not exist and is never read back.
-  // toZohoApiFields() splits it into First_Name/Last_Name instead.
-  mobile_number: 'Mobile',
-  email_address: 'Email',
-  vehicle_model: 'Enquiry_Model',
-  lead_source: 'Lead_Source',
-  lead_status: 'Lead_Status',
-  // dealer_remarks is deliberately ABSENT — verified against live CRM
-  // field metadata, MG's Leads module has no Dealer_Remarks field. Zoho
-  // ignores unknown names on READ but REJECTS them on write, so the old
-  // entry turned any dealer remarks update into a hard Unhappy 4.
-  // Needs an MG mapping decision ('Description' is the natural home)
-  // before it can be re-enabled.
-  // enquiry_status is deliberately ABSENT — MG OEM's "Enquiry Status" is
-  // Lead_Status, already written via lead_status above.
-  nature_of_enquiry: 'Nature_of_enquiry',
-  purchase_classification: 'Purchase_Classification',
-  enquiry_outcome: 'Enquiry_Outcome',
-  lead_department: 'Lead_Department',
-  franchise: 'Franchise',
-  // enquiry_id is deliberately ABSENT — Enq_ID is an Auto Number (read-only).
-  customer_message: 'Message',
-  accept_privacy_policy: 'Accept_Privacy_Polic',
-  receive_marketing_updates: 'Receive_Offers_Updates',
-  postcode: 'Postcode',
-  unit_suite: 'Unit_Suite',
-  enquiry_model: 'Enquiry_Model',
-  enquiry_variant: 'Variant',
-  enquiry_powertrain: 'Enquiry_Powertrain',
-  chat_transcript: 'Chat_Trascript',
-  // dealer_rejected_reason is deliberately ABSENT — the MG OEM Leads module has
-  // no Dealer_Rejected_Reason field and Zoho rejects unknown names on write.
-};
-
-// Fusion's lost reason and sub-reason (28 Oct 2026), carried on the translated
-// record under a key no field mapping can name.
-const FUSION_LOST_DETAIL = '__fusionLost';
-
-// Fusion lost reasons (dealer list, e.g. "Bought-Private") onto MG's
-// Reason_for_Lost picklist; anything else is Other. Fusion's own wording, with
-// the sub-reason, always goes to Reason_For_Loss_Other so nothing is lost.
-const FUSION_LOST_REASON_TO_MG = Object.freeze({
-  'bought another brand': 'Bought Other Make',
-  'bought from another dealer': 'Bought Elsewhere',
-  'bought private': 'Bought Elsewhere',
-  'trade value': 'Trade-In',
-});
-
-// Shared by Fusion SD and Dealer Studio. Dealer Studio's translator supplies the
-// MG picklist value (`mgReason`), its own label (`dealerLabel`) and clean text
-// (`verbatim`, so a comment's hyphens are not turned into spaces).
-function fusionLostReasonFields(lost) {
-  if (!lost || !lost.reason) return {};
-  const words = lost.verbatim
-    ? (value) => String(value).replace(/\s+/g, ' ').trim()
-    : (value) => String(value).replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const reason = words(lost.reason);
-  const fields = {
-    Reason_for_Lost: lost.mgReason || FUSION_LOST_REASON_TO_MG[reason.toLowerCase()] || 'Other',
-    Reason_For_Loss_Other: `Dealer (${lost.dealerLabel || 'Fusion'}): ${reason}${lost.subReason ? ` / ${words(lost.subReason)}` : ''}`.slice(0, 2000),
-  };
-  const at = lost.at ? new Date(lost.at) : null;
-  if (at && !Number.isNaN(at.getTime())) {
-    // The dealer's date (Australia), not UTC.
-    fields.Lost_Date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Australia/Sydney' }).format(at);
-  }
-  return fields;
-}
-
-// The lost reason on the lead's timeline / integration log: what Fusion sent
-// and what MG received.
-function lostReasonChange(lost, mgFields) {
-  return {
-    field: 'lost_reason',
-    to: mgFields.Reason_for_Lost,
-    raw_dealer_value: [lost.reason, lost.subReason].filter(Boolean).join(' / '),
-    mg_text: mgFields.Reason_For_Loss_Other,
-    lost_date: mgFields.Lost_Date || null,
-  };
-}
-
-function toZohoApiFields(internalFieldsObject) {
-  const zohoFields = {};
-  Object.entries(internalFieldsObject).forEach(([key, value]) => {
-    if (key === 'customer_name') {
-      // MG's Leads module stores the name as First_Name + Last_Name.
-      // Last_Name is mandatory in Zoho, so a single-token name goes
-      // there rather than into First_Name.
-      const parts = String(value || '').trim().split(/\s+/).filter(Boolean);
-      if (parts.length === 0) return;
-      if (parts.length === 1) {
-        zohoFields.Last_Name = parts[0];
-      } else {
-        zohoFields.First_Name = parts[0];
-        zohoFields.Last_Name = parts.slice(1).join(' ');
-      }
-      return;
-    }
-    const zohoKey = INTERNAL_FIELD_TO_ZOHO_API_FIELD[key];
-    if (zohoKey) zohoFields[zohoKey] = value;
-  });
-  return zohoFields;
-}
-
-/**
- * Internal field names we can actually persist to MG's CRM. Anything
- * outside this set must NOT be written to our local `leads` mirror
- * either: a value that lives locally but not in Zoho makes the next
- * syncLeads() run see a phantom change, which re-pushes to the dealer
- * and restarts the echo loop this release exists to kill.
- */
-function isZohoWritableInternalField(key) {
-  return key === 'customer_name' || Boolean(INTERNAL_FIELD_TO_ZOHO_API_FIELD[key]);
-}
-
-const INVALID_DATA_ERROR_CODES = new Set(['FIELD_MAPPING_INVALID', 'LEAD_VALIDATION_FAILED']);
-
-/**
- * Classifies a log entry into the happy/unhappy path taxonomy, so it's
- * persisted at write time instead of re-derived on every read.
- *
- * classificationHint.isStatusSync distinguishes Happy 2 (dealer status
- * change) from Happy 5 (other dealer-side field change) on inbound
- * success — both used to log identically as UPDATE_LEAD with no way to
- * tell them apart afterward.
- *
- * classificationHint.escalateToUnhappy3 is set by syncLeadToExternalCrm
- * once a ZOHO_TO_EXTERNAL_CRM failure (Unhappy 1) has been unresolved
- * for 24h+ (see recordOutboundFailureAndCheckEscalation) — it takes
- * priority over the plain Unhappy 1 fallback below, but nothing else
- * about Unhappy 1's own classification changes.
- *
- * NOTE: this now checks error_message codes even on the
- * EXTERNAL_CRM_TO_ZOHO direction. Previously that direction only ever
- * reached writeLog via the OEM-write-back catch block, so "any failure
- * here = Unhappy 4" was a safe shortcut. Now that the early
- * LEAD_MAPPING_NOT_FOUND / FIELD_MAPPING_INVALID / STATUS_MAPPING_NOT_FOUND
- * throws in processInboundWebhook are also logged (see that function),
- * that shortcut would misclassify them, so those exact codes are
- * checked first.
- */
-function classifyLogScenario(
-  { direction, operation, status, error_message },
-  {
-    isStatusSync,
-    leadStatusValue,
-    escalateToUnhappy3,
-    rawDealerStatus,
-    unmappedStatusValue,
-    scenarioCode,
-    scenarioMessage,
-  } = {}
-) {
-  if (operation === 'TEST_CONNECTION') {
-    return status === 'SUCCESS'
-      ? { name: 'Connection Test', message: 'Connection test succeeded.' }
-      : { name: 'Connection Test Failed', message: 'Connection test failed.' };
-  }
-
-  // Call sites that know the business outcome (recovery, consent hold,
-  // ownership conflict, SLA breach, etc.) are authoritative. This keeps
-  // transport details from overwriting an already-established scenario.
-  if (scenarioCode) {
-    return pathPolicy.scenario(
-      scenarioCode,
-      scenarioMessage ? { message: scenarioMessage } : {}
-    );
-  }
-
-  // Recorded but not applied at the dealer (e.g. dealer updates switched
-  // off). It neither completes nor fails a register path, so it carries a
-  // message but no path name.
-  if (status === 'SKIPPED') {
-    return { message: scenarioMessage || 'Not applied at the dealer' };
-  }
-
-  if (status === 'SUCCESS') {
-    if (direction === 'EXTERNAL_CRM_TO_ZOHO') {
-      if (isStatusSync) {
-        // Always classify the dealer's raw value first. "Lost", "Dropped"
-        // and "Not Qualified" are valid Happy 2 outcomes; only the exact
-        // spam/junk family is Unhappy 9.
-        const statusScenario = pathPolicy.classifyDealerStatus(rawDealerStatus || leadStatusValue);
-        if (statusScenario?.code === 'Unhappy 9') {
-          return {
-            ...statusScenario,
-            message: `Dealer rejects enquiry — classified "${rawDealerStatus || leadStatusValue}"; MG status set to Not Qualified`,
-          };
-        }
-        return pathPolicy.scenario('Happy 2');
-      }
-      return pathPolicy.scenario('Happy 5');
-    }
-    return pathPolicy.scenario('Happy 1');
-  }
-
-  // status === 'FAILED' from here down.
-  const code = (error_message || '').trim();
-
-  // The requested 15-path register assigns a failed dealer -> MG status
-  // update (including an unmapped raw status held for review) to Unhappy 4.
-  // An MG status with no dealer mapping on the way OUT is a dealer mapping
-  // problem instead: Unhappy 5, as syncLeadToExternalCrm classifies it.
-  if (unmappedStatusValue || code.startsWith('STATUS_MAPPING_NOT_FOUND')) {
-    if (!unmappedStatusValue && direction === 'ZOHO_TO_EXTERNAL_CRM') {
-      return pathPolicy.scenario('Unhappy 5');
-    }
-    return pathPolicy.scenario('Unhappy 4', {
-      message: `Unmapped or invalid dealer status "${unmappedStatusValue || 'unknown'}" — held for mapping correction`,
-    });
-  }
-
-  if (code === CONSENT_MISMATCH_ERROR_CODE) {
-    return pathPolicy.scenario('Unhappy 8');
-  }
-
-  if (code === 'LEAD_MAPPING_NOT_FOUND') {
-    return pathPolicy.scenario('Unhappy 7');
-  }
-
-  if (INVALID_DATA_ERROR_CODES.has(code)) {
-    return pathPolicy.scenario('Unhappy 2');
-  }
-
-  if (direction === 'EXTERNAL_CRM_TO_ZOHO') {
-    // Everything else on this direction is the OEM write-back call
-    // itself failing (ZOHO_UPDATE_FAILED) — genuinely Unhappy 4.
-    return pathPolicy.scenario('Unhappy 4');
-  }
-
-  // ZOHO_TO_EXTERNAL_CRM, anything else — connectivity/API failure.
-  if (escalateToUnhappy3) {
-    return pathPolicy.scenario('Unhappy 3', { message: UNHAPPY_3_MESSAGE });
-  }
-
-  return pathPolicy.scenario('Unhappy 1');
-}
-
-async function writeLog(catalystApp, entry, classificationHint) {
-  const scenario = classifyLogScenario(entry, classificationHint);
-  // Fresh inbound failures are also the durable replay queue. A 2xx hold
-  // must never depend on a best-effort log, including mapping/claim holds.
-  const requirePersistence = classificationHint?.requirePersistence
-    || (entry.direction === 'EXTERNAL_CRM_TO_ZOHO' && entry.status === 'FAILED');
-
-  const logRow = Object.fromEntries(Object.entries({
-    ...entry,
-    happy_unhappy_path_name: scenario.code || scenario.name,
-    happy_unhappy_path_message: scenario.message,
-    ...(scenario.priority ? { happy_unhappy_path_priority: scenario.priority } : {}),
-  }).filter(([, value]) => value !== undefined));
-
-  try {
-    await catalystApp.datastore().table(INTEGRATION_LOGS_TABLE).insertRow(logRow);
-  } catch (err) {
-    // The P1 paths (Unhappy 3, Unhappy 8) were completely invisible
-    // because happy_unhappy_path_priority did not exist on this table:
-    // Catalyst rejected the whole insert and this catch swallowed it, so
-    // the escalation ran but left no evidence at all. The column now
-    // exists; this retry keeps the log row even if a future environment
-    // is missing it, rather than losing the entire entry over one field.
-    if (scenario.priority) {
-      logger.error('crmIntegrationService', 'Log insert failed with priority set — retrying without it', err);
-      try {
-        const { happy_unhappy_path_priority, ...withoutPriority } = logRow;
-        await catalystApp.datastore().table(INTEGRATION_LOGS_TABLE).insertRow(withoutPriority);
-      } catch (retryErr) {
-        logger.error('crmIntegrationService', 'Failed to write integration log', retryErr);
-        if (requirePersistence) throw Object.assign(new Error('Inbound retry work could not be persisted'), { code: 'INBOUND_WORK_NOT_PERSISTED' });
-      }
-    } else {
-      logger.error('crmIntegrationService', 'Failed to write integration log', err);
-      if (requirePersistence) throw Object.assign(new Error('Inbound retry work could not be persisted'), { code: 'INBOUND_WORK_NOT_PERSISTED' });
-    }
-  }
-
-  // Mirror the same classification onto the lead row itself, so
-  // LeadDetailView's hero badge can read a stored value instead of
-  // re-guessing the scenario from lead_status/sync_status. Only
-  // attempted when this log entry is actually tied to a known Zoho
-  // lead (zoho_lead_id) — TEST_CONNECTION and early validation
-  // failures (bad webhook payload, no lead mapping yet) have no
-  // zoho_lead_id and are skipped here; they're still fully visible in
-  // the dealer's raw Activity Log via integration_logs, just not
-  // mirrored onto any specific lead. An entry with no path (a skipped
-  // update) leaves the lead's current path as it was.
-  if (entry.zoho_lead_id && (scenario.code || scenario.name)) {
-    try {
-      const leadRows = await catalystApp.zcql().executeZCQLQuery(
-        `SELECT ROWID FROM ${LEADS_TABLE} WHERE crm_record_id = '${safeQuoteForZcql(entry.zoho_lead_id)}' LIMIT 1`
-      );
-      if (leadRows.length > 0) {
-        const scenarioMirror = {
-          ROWID: leadRows[0][LEADS_TABLE].ROWID,
-          happy_unhappy_path_name: scenario.code || scenario.name,
-          happy_unhappy_path_message: scenario.message,
-          happy_unhappy_path_priority: scenario.priority || '',
-        };
-        try {
-          await catalystApp.datastore().table(LEADS_TABLE).updateRow(scenarioMirror);
-        } catch (mirrorErr) {
-          // Preserve the path badge in environments that have not yet
-          // provisioned the optional priority column.
-          const { happy_unhappy_path_priority, ...withoutPriority } = scenarioMirror;
-          await catalystApp.datastore().table(LEADS_TABLE).updateRow(withoutPriority);
-        }
-      }
-    } catch (err) {
-      logger.error('crmIntegrationService', `Failed to mirror scenario onto lead ${entry.zoho_lead_id}`, err);
-    }
-  }
-
-  if (classificationHint?.notify && (scenario.code || scenario.name)?.startsWith('Unhappy')) {
-    try {
-      await integrationAlertService.notifyScenario(catalystApp, {
-        scenarioCode: scenario.code || scenario.name,
-        scenarioMessage: scenario.message,
-        priority: scenario.priority,
-        dealerCode: entry.dealer_code,
-        leadId: entry.zoho_lead_id,
-        customerName: classificationHint.leadRow?.customer_name,
-        reason: classificationHint.reason || entry.error_message,
-      });
-    } catch (err) {
-      logger.error('crmIntegrationService', `Failed to send ${scenario.code || scenario.name} alert`, err);
-    }
-  }
-}
-
-async function recordScenario(catalystApp, {
-  scenarioCode,
-  dealerCode,
-  leadRow,
-  direction = 'ZOHO_TO_EXTERNAL_CRM',
-  operation = 'CREATE_LEAD',
-  status,
-  errorCode,
-  reason,
-  notify = false,
-  externalLeadId,
-  fieldChanges,
-  integrationId,
-}) {
-  const scenario = pathPolicy.scenario(scenarioCode);
-
-  // Same rule as holdOutboundLead: the caller has already worked out WHICH
-  // field failed and why, so that detail belongs in error_message. This is
-  // the field the lead's error panel and the Activity Log render, and
-  // logging the bare code left the operator with "LEAD_VALIDATION_FAILED"
-  // and no way to tell whether the problem was the mobile, the postcode or
-  // something else. The register requires the error to name the field.
-  const detailedError = errorCode && reason ? `${errorCode}: ${reason}` : (errorCode || undefined);
-
-  return writeLog(catalystApp, {
-    integration_id: integrationId,
-    dealer_code: dealerCode || leadRow?.dealer_code,
-    direction,
-    operation,
-    zoho_lead_id: leadRow?.crm_record_id,
-    external_lead_id: externalLeadId,
-    status: status || (scenario.type === 'happy' ? 'SUCCESS' : 'FAILED'),
-    error_message: detailedError ? String(detailedError).slice(0, 500) : undefined,
-    request_reference: crypto.randomUUID(),
-    field_changes: fieldChanges ? JSON.stringify(fieldChanges) : undefined,
-  }, { scenarioCode, notify, leadRow, reason });
 }
 
 /**
@@ -2955,7 +2096,6 @@ async function recordDealerChangeAsSent(catalystApp, integration, mapping, leadA
     });
   await sentPayloadSnapshot.store(catalystApp, mapping.ROWID, next);
 }
-
 
 // What a Fusion dealer reported as Won or Delivered. These have no MG status, so the first one
 // only sets the outcome (and is logged with the dealer's word); a later one (Won, then Delivered)
@@ -3872,259 +3012,6 @@ async function attemptInboundLeadUpdateCore(
     wrapped.writeBackCategory = category;
     throw wrapped;
   }
-}
-
-
-// webhook_events column sizes (live, 13 Oct 2026).
-const MAX_DEDUPE_KEY_LENGTH = 100;
-const MAX_EVENT_ID_LENGTH = 150;
-// How long one delivery may take before a repeat of it is processed again
-// (Batch 6). Longer than any single inbound attempt.
-const WEBHOOK_EVENT_LEASE_SECONDS = 120;
-
-function usesInboundEventStore(integration) {
-  return integration?.crm_type === 'FUSION_SD' && isInboundEventStoreEnabled();
-}
-
-// An event id too long for dedupe_key is replaced by its hash, so the row
-// still inserts and a repeat of the same id is still caught.
-function webhookDedupeKey(integration, eventId) {
-  const key = `${integration.ROWID}:${eventId || crypto.randomUUID()}`;
-  if (key.length <= MAX_DEDUPE_KEY_LENGTH) return key;
-  return `${integration.ROWID}:sha256:${crypto.createHash('sha256').update(String(eventId)).digest('hex')}`;
-}
-
-function leaseUntil(now = Date.now()) {
-  return toCatalystDateTime(new Date(now + WEBHOOK_EVENT_LEASE_SECONDS * 1000));
-}
-
-function isDuplicateConstraintError(err) {
-  const message = (err.message || '').toLowerCase();
-  return message.includes('unique') || message.includes('duplicate') || err.code === 'DUPLICATE_DATA';
-}
-
-/**
- * Batch 6 (INBOUND_EVENT_STORE, Fusion SD only): the columns that make an
- * event durable. With FUSION_INBOUND_V2 only the fields replay needs are
- * stored (no customer details); a payload too large for its column is left
- * out (the event keeps its lease, but cannot be replayed). Null when the
- * payload cannot be encrypted, in which case the event is recorded as before
- * rather than refused.
- */
-// webhook_events.payload_encrypted is a Text column (10,000 characters).
-const MAX_STORED_PAYLOAD_LENGTH = 10000;
-// What replay needs from a Fusion body when FUSION_INBOUND_V2 translates it:
-// only the status comes back to MG (Q16), so nothing else is stored. Fusion
-// also names the status enquiryStatus and the id leadId (28 Oct 2026).
-const FUSION_REPLAY_FIELDS = ['lead_id', 'leadId', 'dealer_id', 'status', 'enquiryStatus', 'pushed_at', 'lostReason', 'lostSubReason'];
-
-// Version of the stored copy: 2 also keeps the dealer's permitted field edits
-// (OEM review 4.3), so an edit-only event can be replayed. Version 1 copies
-// (status fields only) are still read.
-const STORED_PAYLOAD_VERSION = 2;
-
-function readPath(body, path) {
-  if (Object.prototype.hasOwnProperty.call(body, path)) return { found: true, value: body[path], flat: true };
-  let current = body;
-  for (const part of String(path).split('.')) {
-    if (current === null || typeof current !== 'object' || !Object.prototype.hasOwnProperty.call(current, part)) return { found: false };
-    current = current[part];
-  }
-  return { found: true, value: current, flat: false };
-}
-
-function writePath(target, path, value) {
-  const parts = String(path).split('.');
-  let current = target;
-  for (const part of parts.slice(0, -1)) {
-    if (!current[part] || typeof current[part] !== 'object') current[part] = {};
-    current = current[part];
-  }
-  current[parts.at(-1)] = value;
-}
-
-/**
- * The dotted paths of the field edits this Fusion dealer may send back
- * (FUSION_INBOUND_EDIT_FIELDS, as the dealer's own map names them). These are
- * kept in the stored copy beside the status fields.
- */
-async function storedEditPaths(catalystApp, integration) {
-  if (integration?.crm_type !== 'FUSION_SD' || !isFusionInboundV2Enabled()) return [];
-  try {
-    const editable = new Set(getFusionInboundEditFields());
-    const mappings = await getFieldMappings(catalystApp, integration.ROWID);
-    return mappings.filter((m) => editable.has(m.source_field) && m.target_field).map((m) => m.target_field);
-  } catch (err) {
-    logger.error('crmIntegrationService', `Could not read the editable fields of integration ${integration.ROWID}; the event is stored with its status fields only`, err);
-    return [];
-  }
-}
-
-function payloadToStore(integration, rawBody, editPaths = []) {
-  const text = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody);
-  if (!isFusionInboundV2Enabled()) return text;
-  try {
-    const body = JSON.parse(text);
-    if (!body || typeof body !== 'object' || Array.isArray(body)) return text;
-    // Any other status-like field is kept too, so a renamed status can still
-    // be replayed once it is read (28 Oct 2026).
-    const stored = Object.fromEntries(
-      Object.keys(body)
-        .filter((field) => FUSION_REPLAY_FIELDS.includes(field) || /status/i.test(field))
-        .map((field) => [field, body[field]])
-    );
-    // The permitted field edits, at the same paths, so replay reads them as
-    // the live webhook does. Nothing else of the body is kept.
-    for (const path of editPaths) {
-      const found = readPath(body, path);
-      if (!found.found) continue;
-      if (found.flat) stored[path] = found.value;
-      else writePath(stored, path, found.value);
-    }
-    stored._store_version = STORED_PAYLOAD_VERSION;
-    return JSON.stringify(stored);
-  } catch {
-    return text;
-  }
-}
-
-function durableEventColumns(integration, rawBody, externalLeadId, editPaths = []) {
-  try {
-    const encrypted = integrationAuthService.encrypt(payloadToStore(integration, rawBody, editPaths));
-    if (encrypted.length > MAX_STORED_PAYLOAD_LENGTH) {
-      logger.info(
-        'crmIntegrationService',
-        `Webhook payload for integration ${integration.ROWID} is too large to store; recorded without it (not replayable)`
-      );
-    }
-    return {
-      payload_encrypted: encrypted.length <= MAX_STORED_PAYLOAD_LENGTH ? encrypted : null,
-      external_lead_id: externalLeadId ? String(externalLeadId).slice(0, 255) : null,
-      attempt_count: 1,
-      lease_until: leaseUntil(),
-    };
-  } catch (err) {
-    logger.error('crmIntegrationService', `Webhook payload for integration ${integration.ROWID} could not be encrypted; recorded without it`, err);
-    return null;
-  }
-}
-
-// Catalyst datetime columns written by toCatalystDateTime() are UTC.
-function parseUtcDateTime(value) {
-  const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})/.exec(String(value || '').trim());
-  if (!match) return null;
-  const parsed = Date.parse(`${match[1]}T${match[2]}Z`);
-  return Number.isNaN(parsed) ? null : parsed;
-}
-
-/**
- * Batch 6, audit C4: a repeat of an event id is a true duplicate only when the
- * first delivery SUCCEEDED. One still being processed (RECEIVED under a live
- * lease) is "in progress". One that FAILED, was held (PENDING) or was
- * abandoned (RECEIVED, lease expired: the instance died) is processed again
- * under a new lease, so it is never acknowledged without being done.
- */
-async function claimRepeatedWebhookEvent(catalystApp, dedupeKey, durable = true) {
-  const rows = await catalystApp.zcql().executeZCQLQuery(
-    `SELECT * FROM ${WEBHOOK_EVENTS_TABLE} WHERE dedupe_key = '${safeQuoteForZcql(dedupeKey)}' LIMIT 1`
-  );
-  const existing = rows.length > 0 ? rows[0][WEBHOOK_EVENTS_TABLE] : null;
-  if (!existing) throw new Error('Duplicate webhook could not be read; redelivery required');
-  if (existing.processing_status === 'SUCCESS') {
-    logger.info('crmIntegrationService', `Duplicate webhook event detected (dedupe_key=${dedupeKey})`);
-    return { isDuplicate: true };
-  }
-  const receivedAt = parseUtcDateTime(existing.received_at);
-  const leaseEnds = durable ? parseUtcDateTime(existing.lease_until)
-    : (receivedAt === null ? null : receivedAt + WEBHOOK_EVENT_LEASE_SECONDS * 1000);
-  if (existing.processing_status === 'RECEIVED' && leaseEnds !== null && leaseEnds > Date.now()) {
-    logger.info('crmIntegrationService', `Webhook event still in progress (dedupe_key=${dedupeKey})`);
-    return { isDuplicate: true, inProgress: true };
-  }
-  await catalystApp.datastore().table(WEBHOOK_EVENTS_TABLE).updateRow({
-    ROWID: existing.ROWID,
-    processing_status: 'RECEIVED',
-    ...(durable ? {
-      attempt_count: (Number(existing.attempt_count) || 1) + 1,
-      lease_until: leaseUntil(),
-    } : { received_at: toCatalystDateTime() }),
-  });
-  logger.info(
-    'crmIntegrationService',
-    `Webhook event ${dedupeKey} was ${existing.processing_status}; processing it again`
-  );
-  return {
-    isDuplicate: false, eventRowId: existing.ROWID, reprocessed: true,
-    ...(durable ? { replayable: Boolean(existing.payload_encrypted) } : {}),
-  };
-}
-
-async function checkAndRecordWebhookEvent(catalystApp, integration, rawBody, eventId, { externalLeadId = null } = {}) {
-  const payloadHash = crypto.createHash('sha256').update(rawBody).digest('hex');
-
-  // Only a provider-issued event id is safe for event-level dedupe. Zoho
-  // notifications can contain only record id + affected field names, so
-  // two legitimate status changes seconds apart have byte-identical bodies.
-  // Hashing those bodies as a permanent key dropped the later change. When
-  // no event id exists, process the event and rely on state fingerprints /
-  // no-change detection for idempotency rather than risk data loss.
-  const dedupeKey = webhookDedupeKey(integration, eventId);
-  const row = {
-    integration_id: integration.ROWID,
-    dealer_code: integration.dealer_code,
-    event_id: eventId ? String(eventId).slice(0, MAX_EVENT_ID_LENGTH) : null,
-    payload_hash: payloadHash,
-    dedupe_key: dedupeKey, // NEW — the column with the unique constraint
-    processing_status: 'RECEIVED',
-    received_at: toCatalystDateTime(),
-  };
-  const table = catalystApp.datastore().table(WEBHOOK_EVENTS_TABLE);
-
-  // `replayable` (OEM review 4.3): null when this dealer does not use the
-  // event store; otherwise whether a decryptable copy was stored, so the route
-  // never acknowledges deferred work it could not recover.
-  const storeRequired = usesInboundEventStore(integration);
-  const durable = storeRequired
-    ? durableEventColumns(integration, rawBody, externalLeadId, await storedEditPaths(catalystApp, integration))
-    : null;
-  if (durable) {
-    try {
-      const inserted = await table.insertRow({ ...row, ...durable });
-      return { isDuplicate: false, eventRowId: inserted.ROWID, replayable: Boolean(durable.payload_encrypted) };
-    } catch (err) {
-      if (isDuplicateConstraintError(err)) {
-        return claimRepeatedWebhookEvent(catalystApp, dedupeKey);
-      }
-      // Most likely the Batch 6 columns have not been created yet.
-      logger.error(
-        'crmIntegrationService',
-        `Could not store webhook payload for integration ${integration.ROWID}; recorded without it. Add the Batch 6 webhook_events columns.`,
-        err
-      );
-    }
-  }
-
-  try {
-    const inserted = await table.insertRow(row);
-    return { isDuplicate: false, eventRowId: inserted.ROWID, replayable: storeRequired ? false : null };
-  } catch (err) {
-    if (isDuplicateConstraintError(err)) {
-      const repeated = await claimRepeatedWebhookEvent(catalystApp, dedupeKey, false);
-      return storeRequired && repeated && !('replayable' in repeated) ? { ...repeated, replayable: false } : repeated;
-    }
-
-    throw err;
-  }
-}
-
-async function markWebhookEventStatus(catalystApp, eventRowId, status, errorMessage) {
-  const update = {
-    ROWID: eventRowId,
-    processing_status: status,
-    processed_at: toCatalystDateTime(),
-  };
-  if (errorMessage) update.error_message = String(errorMessage).slice(0, 500);
-  await catalystApp.datastore().table(WEBHOOK_EVENTS_TABLE).updateRow(update);
 }
 
 async function testConnection(catalystApp, integration) {
