@@ -14,8 +14,6 @@ import {
 import Badge from "../../ui/Badge/Badge";
 import Skeleton from "../../ui/Skeleton/Skeleton";
 import mgLogo from "../../assets/images/mg-logo-single.png";
-import "./DealerCRMConfig.css";
-import "../../ui/Skeleton/Skeleton.css";
 import { CRM_TYPE_LABELS } from "./crmConfig/constants";
 import { isPushOn, tabStepClass } from "./crmConfig/utils";
 import { LogDetailOffcanvas } from "./crmConfig/LogDetailOffcanvas";
@@ -28,6 +26,9 @@ import { DealerPicker } from "./crmConfig/DealerPicker";
 import { RemoveConnectionDialog } from "./crmConfig/RemoveConnectionDialog";
 import { ConnectionDetailsDialog } from "./crmConfig/ConnectionDetailsDialog";
 import { PushOnDialog } from "./crmConfig/PushOnDialog";
+// Page CSS last, so it wins over the components' own CSS as before the split.
+import "./DealerCRMConfig.css";
+import "../../ui/Skeleton/Skeleton.css";
 
 /**
  * DealerCRMConfig.jsx
