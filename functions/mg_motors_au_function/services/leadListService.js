@@ -493,25 +493,25 @@ async function getLeadFacets(catalystApp, groups) {
     if (result.label) labels.add(result.label);
   }
 
+  // The CRM connections do not depend on the dealer list, so read them alongside it.
+  // Best effort: without them the Connected CRM filter offers only "All CRMs".
+  const crmLabelsPromise = loadDealerCrmLabels(catalystApp).catch((err) => {
+    logger.error('leadListService', 'Could not read dealer CRM connections for the Connected CRM filter', err);
+    return new Map();
+  });
+
   const dealerRows = await runPaged(
     catalystApp,
     `SELECT dealer_code, COUNT(ROWID) FROM ${LEADS_TABLE} GROUP BY dealer_code`
   );
   const dealerCodes = dealerRows.map((r) => r[LEADS_TABLE].dealer_code).filter(Boolean);
-  const names = await fetchDealerNames(catalystApp, dealerCodes);
+  const [names, crmLabels] = await Promise.all([fetchDealerNames(catalystApp, dealerCodes), crmLabelsPromise]);
   const dealers = dealerCodes
     .map((code) => ({ code, name: names.get(code) || 'Unknown' }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   // The connected CRMs of dealers that have leads, for the Connected CRM filter.
-  // Best effort: without them the filter offers only "All CRMs".
-  let crms = [];
-  try {
-    const crmLabels = await loadDealerCrmLabels(catalystApp);
-    crms = [...new Set(dealerCodes.map((code) => crmLabels.get(code)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  } catch (err) {
-    logger.error('leadListService', 'Could not read dealer CRM connections for the Connected CRM filter', err);
-  }
+  const crms = [...new Set(dealerCodes.map((code) => crmLabels.get(code)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 
   return {
     total,
@@ -552,7 +552,17 @@ async function getLeadsPage(catalystApp, query = {}) {
   // Facets are reused for LEAD_FACETS_CACHE_SECONDS unless freshFacets asks for new ones.
   const fresh = String(query.freshFacets).toLowerCase() === 'true';
   const cachedFacets = query.includeFacets && !fresh ? leadFacetsCache.peek() : null;
-  if (query.scenario || (query.includeFacets && !cachedFacets)) groups = await loadTripleGroups(catalystApp);
+  // The triple groups, the Connected CRM dealers and the dealer-name search are
+  // independent reads: run them together instead of one after another.
+  const wantsCrm = Boolean(String(query.crm ?? '').trim());
+  const wantsSearch = Boolean(String(filters.search || '').trim());
+  let crmLabels;
+  let searchDealerCodes;
+  [groups, crmLabels, searchDealerCodes] = await Promise.all([
+    query.scenario || (query.includeFacets && !cachedFacets) ? loadTripleGroups(catalystApp) : null,
+    wantsCrm ? loadDealerCrmLabels(catalystApp) : null,
+    wantsSearch ? findDealerCodesByName(catalystApp, filters.search) : [],
+  ]);
 
   const pathCondition = wantsPathFilter
     ? buildPathCondition(groups || [], { path: query.path, scenario: query.scenario })
@@ -573,14 +583,11 @@ async function getLeadsPage(catalystApp, query = {}) {
   if (pathCondition === null) return emptyPage();
 
   // Connected CRM filter: the dealers connected to it. None means no lead can match.
-  if (String(query.crm ?? '').trim()) {
-    filters.crmDealerCodes = dealerCodesForCrm(await loadDealerCrmLabels(catalystApp), query.crm);
+  if (wantsCrm) {
+    filters.crmDealerCodes = dealerCodesForCrm(crmLabels, query.crm);
     if (filters.crmDealerCodes.length === 0) return emptyPage();
   }
 
-  const searchDealerCodes = String(filters.search || '').trim()
-    ? await findDealerCodesByName(catalystApp, filters.search)
-    : [];
   const where = buildWhere(filters, { pathCondition, searchDealerCodes });
   const offset = (page - 1) * pageSize;
 
@@ -620,15 +627,18 @@ async function getLeadByIdentifier(catalystApp, identifier) {
   if (!id) return null;
 
   // ROWID is numeric; comparing it with anything else makes ZCQL throw.
+  // Both lookups run at once (the page usually passes crm_record_id, which used to
+  // wait for a ROWID miss first); a ROWID match still takes priority.
   const columns = /^\d+$/.test(id) ? ['ROWID', 'crm_record_id'] : ['crm_record_id'];
-  for (const column of columns) {
-    const rows = await catalystApp.zcql().executeZCQLQuery(
-      `SELECT * FROM ${LEADS_TABLE} WHERE ${column} = '${quote(id)}' LIMIT 1`
-    );
-    if (rows.length) {
-      const lead = rows[0][LEADS_TABLE];
-      return withDealerName(lead, await fetchDealerDetails(catalystApp, [lead.dealer_code]));
-    }
+  const results = await Promise.all(
+    columns.map((column) =>
+      catalystApp.zcql().executeZCQLQuery(`SELECT * FROM ${LEADS_TABLE} WHERE ${column} = '${quote(id)}' LIMIT 1`)
+    )
+  );
+  const rows = results.find((r) => r.length);
+  if (rows) {
+    const lead = rows[0][LEADS_TABLE];
+    return withDealerName(lead, await fetchDealerDetails(catalystApp, [lead.dealer_code]));
   }
   logger.info('leadListService', `Lead not found for identifier ${id}`);
   return null;

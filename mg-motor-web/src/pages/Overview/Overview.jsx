@@ -16,6 +16,9 @@ import ProgressRing from "./components/ProgressRing";
 import ProcessPathCard from "./components/ProcessPathCard";
 import OutOfOrderEventsOffcanvas from "../LeadExchange/components/OutOfOrderEventsOffcanvas";
 import MonitoringCard, { healthTone, bucketByDay } from "./components/MonitoringCard";
+// Shares the health filter bar styles with the Integrations page (pages load as
+// separate chunks now, so each imports the CSS it uses).
+import "../Integrations/IntegrationsPage.css";
 import "./Overview.css";
 
 // Hero/backdrop artwork — used to give the two overview screens a bit of

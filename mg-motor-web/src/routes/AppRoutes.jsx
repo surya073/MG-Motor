@@ -1,4 +1,5 @@
-﻿import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
+import { Suspense, useEffect } from "react";
+import { createHashRouter, Navigate, RouterProvider } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout/MainLayout";
 import AuthLayout from "../layouts/AuthLayout/AuthLayout";
 import ProtectedRoute from "./ProtectedRoute";
@@ -7,19 +8,22 @@ import ScrollToTop from "./ScrollToTop";
 import ErrorPage from "../pages/ErrorPage/ErrorPage";
 import NotFoundPage from "../pages/NotFoundPage/NotFoundPage";
 import LoginPage from "../pages/Login/LoginPage";
-import DealerListPage from "../pages/Dealers/DealerListPage";
-import DealerCRMConfig from "../pages/Dealers/DealerCRMConfig";
-import LeadExchangePage from "../pages/LeadExchange/LeadExchangePage";
-import MyLeadsPage from "../pages/MyLeads/MyLeadsPage";
-import SyncLogsPage from "../pages/SyncLogs/SyncLogsPage";
-import SettingsPage from "../pages/Settings/SettingsPage";
-import IntegrationsPage from "../pages/Integrations/IntegrationsPage";
+import LoadingPage from "../common/LoadingPage/LoadingPage";
 import { ROUTES } from "../constants/routes.constants";
 import { APP_ROLES } from "../constants/auth.constants";
-import UserManagementPage from "../pages/UserManagement/UserManagementPage";
-import OnDemandDashboard from "../pages/OnDemandDashboard/OnDemandDashboard";
-
-import Overview from "../pages/Overview/Overview";
+import {
+  DealerListPage,
+  DealerCRMConfig,
+  LeadExchangePage,
+  MyLeadsPage,
+  SyncLogsPage,
+  SettingsPage,
+  IntegrationsPage,
+  UserManagementPage,
+  OnDemandDashboard,
+  Overview,
+  prefetchPages,
+} from "./lazyPages";
 
 const router = createHashRouter([
   {
@@ -78,7 +82,14 @@ const router = createHashRouter([
             ],
           },
 
-          { path: ROUTES.ON_DEMAND_DASHBOARD, element: <OnDemandDashboard /> },
+          {
+            path: ROUTES.ON_DEMAND_DASHBOARD,
+            element: (
+              <Suspense fallback={<LoadingPage />}>
+                <OnDemandDashboard />
+              </Suspense>
+            ),
+          },
         ],
       },
       { path: "*", element: <NotFoundPage /> },
@@ -87,5 +98,8 @@ const router = createHashRouter([
 ]);
 
 export default function AppRoutes() {
+  // Pages are split into their own chunks (see lazyPages.js). Once the app is
+  // up, fetch the rest in the background so moving between pages stays instant.
+  useEffect(() => prefetchPages(), []);
   return <RouterProvider router={router} />;
 }

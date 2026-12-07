@@ -14,6 +14,8 @@ import { Alert } from "../../ui/Alerts/Alerts";
 import DatePicker from "../../ui/DatePicker/DatePicker";
 import Dropdown from "../../ui/Dropdown/Dropdown";
 import "./IntegrationsPage.css";
+// panel-card styles live in Overview.css (pages load as separate chunks now).
+import "../Overview/Overview.css";
 
 /**
  * IntegrationsPage.jsx
