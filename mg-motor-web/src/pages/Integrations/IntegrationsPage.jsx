@@ -6,7 +6,7 @@ import { ROUTES } from "../../constants/routes.constants";
 // Single source of truth for what each Happy/Unhappy scenario code means —
 // still owned by Overview.jsx (its path cards need it too), re-used here
 // only for the error-type filter dropdown below.
-import { SCENARIO_META } from "../Overview/Overview";
+import { SCENARIO_META } from "../Overview/scenarioMeta";
 import PathBadge from "../../ui/PathBadge/PathBadge";
 import TableSkeleton from "../../ui/Skeleton/TableSkeleton";
 import Pagination from "../../ui/Pagination/Pagination";

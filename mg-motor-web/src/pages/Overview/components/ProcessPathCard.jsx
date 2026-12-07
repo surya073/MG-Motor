@@ -1,5 +1,5 @@
-import ProgressRing from "./ProgressRing";
 import PathBadge from "../../../ui/PathBadge/PathBadge";
+import ProgressRing from "./ProgressRing";
 import "./paths.css";
 
 /**

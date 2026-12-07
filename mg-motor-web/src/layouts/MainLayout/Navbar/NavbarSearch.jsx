@@ -20,7 +20,7 @@ import {
 import { useAuth } from "../../../contexts/AuthContext";
 import { APP_ROLES } from "../../../constants/auth.constants";
 import { loadSearchSuggestions } from "../../../utils/searchSuggestions";
-import { SCENARIO_META } from "../../../pages/Overview/Overview";
+import { SCENARIO_META } from "../../../pages/Overview/scenarioMeta";
 import { isAdminSide, runSearch } from "../../../utils/globalSearch";
 import "./NavbarSearch.css";
 
