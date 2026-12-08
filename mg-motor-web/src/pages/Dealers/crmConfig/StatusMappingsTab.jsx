@@ -25,6 +25,7 @@ export function StatusMappingsTab({ crm }) {
     isFusionSd,
     isStatusRowSaved,
     isViewUser,
+    mappingsLocked,
     ourStatusLabel,
     picklistRefreshing,
     removeStatusMapping,
@@ -38,7 +39,6 @@ export function StatusMappingsTab({ crm }) {
     viewOnlyTitle,
   } = crm;
   return (
-    <>
       mappingsLocked ? (
         <div className="dealer-crm-config__locked-state">
           <Lock size={22} strokeWidth={1.5} />
@@ -258,6 +258,5 @@ export function StatusMappingsTab({ crm }) {
           </div>
         </div>
       )
-    </>
   );
 }

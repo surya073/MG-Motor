@@ -23,6 +23,7 @@ export function FieldMappingsTab({ crm }) {
     isFieldRowSaved,
     isFusionSd,
     isViewUser,
+    mappingsLocked,
     ourFieldLabel,
     removeFieldMapping,
     saveButtonContent,
@@ -32,7 +33,6 @@ export function FieldMappingsTab({ crm }) {
     viewOnlyTitle,
   } = crm;
   return (
-    <>
       mappingsLocked ? (
         <div className="dealer-crm-config__locked-state">
           <Lock size={22} strokeWidth={1.5} />
@@ -195,6 +195,5 @@ export function FieldMappingsTab({ crm }) {
           </div>
         </div>
       )
-    </>
   );
 }
