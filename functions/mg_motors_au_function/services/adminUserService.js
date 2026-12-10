@@ -114,6 +114,38 @@ async function listUsers(catalystApp) {
   }
   const catalystById = new Map(catalystUsers.map((u) => [String(u.user_id), u]));
 
+  // Backfill: Super Admin / Admin / View User accounts that exist in
+  // Catalyst but were never invited through this screen (created in the
+  // console, or carried over when the project was re-pointed) have no
+  // mapping row, so they'd never show up here. Give each one a row so it
+  // is listed and can be edited / removed like any invited user.
+  const mappedIds = new Set(rows.map((r) => String(r.catalyst_user_id)));
+  const mappedEmails = new Set(rows.map((r) => String(r.admin_email || '').toLowerCase()));
+  for (const cu of catalystUsers) {
+    const roleId = String(cu?.role_details?.role_id || '');
+    const email = String(cu.email_id || '');
+    if (!ASSIGNABLE_ROLE_IDS.includes(roleId)) continue;
+    if (mappedIds.has(String(cu.user_id)) || mappedEmails.has(email.toLowerCase())) continue;
+    const name = [cu.first_name, cu.last_name].filter(Boolean).join(' ');
+    const created = cu.created_time ? new Date(cu.created_time) : null;
+    try {
+      const inserted = await table.insertRow({
+        catalyst_user_id: String(cu.user_id),
+        admin_name: name,
+        admin_email: email,
+        permissions: 'admin_access',
+        invited_at: toCatalystDateTime(created && !isNaN(created) ? created : new Date()),
+        invite_status: cu.is_confirmed ? 'Active' : 'Invited',
+        role_id: roleId,
+      });
+      rows.push(inserted);
+      mappedIds.add(String(cu.user_id));
+      mappedEmails.add(email.toLowerCase());
+    } catch (err) {
+      logger.error('adminUserService', `Failed to backfill mapping row for ${email}`, err);
+    }
+  }
+
   const results = [];
   for (const row of rows) {
     if (row.invite_status === 'Removed') {
@@ -154,9 +186,13 @@ async function listUsers(catalystApp) {
  * back (deleted) so we never leave an orphaned Catalyst account that
  * blocks re-inviting the same email later.
  */
-async function inviteUser(catalystApp, { email, name, permissions }) {
+async function inviteUser(catalystApp, { email, name, permissions, role_id }) {
   if (!email) {
     throw new Error('Email is required');
+  }
+  const inviteRoleId = role_id ? String(role_id) : ADMIN_ROLE_ID;
+  if (!ASSIGNABLE_ROLE_IDS.includes(inviteRoleId)) {
+    throw new Error('Role must be Super Admin, Admin, or View User.');
   }
 
   const existingMapping = await findMappingByEmail(catalystApp, email);
@@ -185,7 +221,7 @@ async function inviteUser(catalystApp, { email, name, permissions }) {
   const userDetails = {
     first_name: name || email.split('@')[0],
     email_id: email,
-    role_id: ADMIN_ROLE_ID,
+    role_id: inviteRoleId,
   };
 
   let registeredUser;
@@ -211,7 +247,7 @@ async function inviteUser(catalystApp, { email, name, permissions }) {
       permissions: permissions || 'admin_access',
       invited_at: toCatalystDateTime(),
       invite_status: 'Invited',
-      role_id: ADMIN_ROLE_ID,
+      role_id: inviteRoleId,
     });
     return { catalystUserId, email, mappingRow };
   } catch (err) {

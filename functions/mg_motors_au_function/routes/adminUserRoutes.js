@@ -25,14 +25,14 @@ router.get('/admin-users', requireSuperAdminRole, async (req, res) => {
   }
 });
 
-// POST /admin-users/invite  { email, name, permissions }
+// POST /admin-users/invite  { email, name, permissions, role_id }
 router.post('/admin-users/invite', requireSuperAdminRole, async (req, res) => {
   try {
-    const { email, name, permissions } = req.body;
+    const { email, name, permissions, role_id } = req.body;
     if (!email) {
       return res.status(400).json({ success: false, error: 'Email is required' });
     }
-    const result = await inviteUser(res.locals.catalystApp, { email, name, permissions });
+    const result = await inviteUser(res.locals.catalystApp, { email, name, permissions, role_id });
     res.status(201).json({ success: true, ...result });
   } catch (err) {
     logger.error('adminUserRoutes', 'POST /admin-users/invite failed', err);

@@ -5,11 +5,12 @@ async function fetchAdminUsers() {
   return { users: data.users, roleOptions: data.roleOptions || {} };
 }
 
-async function inviteAdminUser({ email, name, permissions }) {
+async function inviteAdminUser({ email, name, permissions, role_id }) {
   const { data } = await axiosInstance.post("/mg_motors_au_function/admin-users/invite", {
     email,
     name,
     permissions,
+    role_id,
   });
   return data;
 }

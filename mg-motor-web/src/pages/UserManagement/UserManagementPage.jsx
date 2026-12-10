@@ -69,6 +69,7 @@ export default function UserManagementPage() {
 
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [inviteRole, setInviteRole] = useState(ADMIN_ROLE_OPTIONS[1].value); // Admin by default
   const [inviting, setInviting] = useState(false);
 
   const [confirmRemove, setConfirmRemove] = useState(null);
@@ -117,10 +118,15 @@ export default function UserManagementPage() {
     }
     setInviting(true);
     try {
-      await adminUserService.inviteAdminUser({ email: email.trim(), name: name.trim() });
-      showAlert("success", `Invited ${email.trim()}.`);
+      await adminUserService.inviteAdminUser({
+        email: email.trim(),
+        name: name.trim(),
+        role_id: inviteRole,
+      });
+      showAlert("success", `Invited ${email.trim()} as ${roleLabelFor(inviteRole)}.`);
       setEmail("");
       setName("");
+      setInviteRole(ADMIN_ROLE_OPTIONS[1].value);
       await load({ silent: true });
     } catch (err) {
       showAlert("error", err?.response?.data?.error || `Couldn't invite ${email.trim()}. Try again.`, {
@@ -413,9 +419,16 @@ export default function UserManagementPage() {
           onChange={(e) => setName(e.target.value)}
           placeholder="Name (optional)"
         />
+        <Dropdown
+          ariaLabel="Role for the invited user"
+          value={inviteRole}
+          onChange={setInviteRole}
+          options={roleOptionsForDropdown()}
+          disabled={inviting}
+        />
         <button type="submit" className="user-mgmt__invite-button" disabled={inviting}>
           <UserPlus size={15} strokeWidth={2.5} />
-          {inviting ? "Inviting…" : "Invite Admin"}
+          {inviting ? "Inviting…" : `Invite ${roleLabelFor(inviteRole)}`}
         </button>
       </form>
 
