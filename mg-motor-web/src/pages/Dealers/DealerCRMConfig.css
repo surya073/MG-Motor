@@ -16,7 +16,7 @@
  * breakpoint if that header height or content padding ever changes.
  */
 .dealer-crm-config {
-  --dcc-header-h: 92px;
+  --dcc-header-h: 72px;
   /* page padding + breathing room below the fold + the back-button row */
   --dcc-chrome-h: 70px;
   --dcc-panel-h: calc(100vh - var(--dcc-header-h) - var(--dcc-chrome-h));
@@ -24,13 +24,13 @@
 
 @media (min-width: 1440px) {
   .dealer-crm-config {
-    --dcc-header-h: 96px;
+    --dcc-header-h: 76px;
   }
 }
 
 @media (max-width: 1100px) {
   .dealer-crm-config {
-    --dcc-header-h: 84px;
+    --dcc-header-h: 68px;
     --dcc-chrome-h: 112px;
   }
 }

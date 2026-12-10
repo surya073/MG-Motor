@@ -31,8 +31,8 @@
 
 .navbar__greeting-content h1 {
   margin: 0;
-  font-size: 23px;
-  line-height: 1.25;
+  font-size: 20px;
+  line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.45px;
   color: var(--color-text-primary);
@@ -41,12 +41,12 @@
 .navbar__greeting-content h1 span {
   display: inline-block;
   margin-left: 3px;
-  font-size: 20px;
+  font-size: 18px;
 }
 
 .navbar__greeting-content p {
-  margin: 5px 0 0;
-  font-size: 13px;
+  margin: 2px 0 0;
+  font-size: 12.5px;
   line-height: 1.4;
   color: var(--color-text-secondary);
   /* one line only: shows an ellipsis instead of wrapping and growing the bar */
@@ -78,7 +78,7 @@
 
 .navbar__search {
   width: 330px;
-  height: 44px;
+  height: 38px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -132,8 +132,8 @@
    ========================================================= */
 
 .navbar__action-button {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   color: var(--color-text-secondary);
   background: var(--color-bg-elevated);
@@ -157,8 +157,8 @@
    ========================================================= */
 
 .navbar__settings {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -185,7 +185,7 @@
 
 .navbar__divider {
   width: 1px;
-  height: 28px;
+  height: 24px;
   background: var(--color-border-strong);
   margin: 0 4px;
 }
@@ -196,8 +196,8 @@
 
 .navbar__menu-toggle {
   display: none;
-  width: 40px;
-  height: 40px;
+  width: 36px;
+  height: 36px;
   align-items: center;
   justify-content: center;
   border-radius: 10px;
@@ -253,7 +253,7 @@
   }
 
   .navbar__greeting-content h1 {
-    font-size: 19px;
+    font-size: 18px;
   }
 }
 
@@ -267,7 +267,7 @@
   }
 
   .navbar__search {
-    width: 42px;
+    width: 36px;
     padding: 0;
 
     justify-content: center;
@@ -286,8 +286,8 @@
 
   .navbar__settings,
   .navbar__action-button {
-    width: 38px;
-    height: 38px;
+    width: 34px;
+    height: 34px;
   }
 
   .navbar__divider {
@@ -326,7 +326,7 @@
 .navbar__brand-badge {
   display: inline-flex;
   align-items: center;
-  padding: 8px 22px;
+  padding: 6px 18px;
   background-color: var(--color-black);
   color: var(--color-white);
   border-radius: var(--radius-full);
@@ -435,4 +435,4 @@
   .navbar__greeting-icon {
     animation: none;
   }
-}
+}

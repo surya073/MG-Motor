@@ -521,7 +521,7 @@
 @media (max-width: 480px) {
   .notification-bell__panel {
     position: fixed;
-    top: 72px;
+    top: 64px;
     right: 12px;
     left: 12px;
     width: auto;

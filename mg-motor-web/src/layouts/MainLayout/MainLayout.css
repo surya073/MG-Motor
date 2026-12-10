@@ -88,7 +88,7 @@
   z-index: 20;
 
   flex-shrink: 0;
-  height: 92px;
+  height: 72px;
 
   display: flex;
   align-items: center;
@@ -120,7 +120,7 @@
   }
 
   .main-layout__header {
-    height: 96px;
+    height: 76px;
   }
 }
 
@@ -130,7 +130,7 @@
 
 @media (max-width: 1100px) {
   .main-layout__header {
-    height: 84px;
+    height: 68px;
   }
 
   .main-layout__content {
@@ -144,7 +144,7 @@
 
 @media (max-width: 900px) {
   .main-layout__header {
-    height: 76px;
+    height: 64px;
   }
 
   .main-layout__content {
@@ -154,10 +154,10 @@
 
 @media (max-width: 600px) {
   .main-layout__header {
-    height: 70px;
+    height: 58px;
   }
 
   .main-layout__content {
     padding: 0 12px 24px;
   }
-}
+}
