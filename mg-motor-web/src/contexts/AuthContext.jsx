@@ -11,7 +11,6 @@ import {
 import { ROUTES, APP_BASE_PATH } from "../constants/routes.constants";
 import { useAlerts } from "../ui/Alerts/Alerts";
 import { clearSessionStart, markSessionStart } from "../utils/profilePreferences";
-import { authDebug } from "../utils/authDebug";
 
 /**
  * AuthContext.jsx
@@ -75,7 +74,6 @@ export function AuthProvider({ children }) {
     try {
       const profile = await authService.getCurrentSession();
       if (isLoggingOut.current) return; // logout started while this was in flight
-      authDebug(new Date().toISOString(), 'profile:', profile);
 
       if (profile) {
         const appRole = normalizeRole(profile);
@@ -89,7 +87,6 @@ export function AuthProvider({ children }) {
             dealerCode = null;
           }
         }
-        console.log('[DEBUG] resolved user:', { appRole, dealerCode, profile });
 
         setUser({ ...profile, appRole, dealerCode });
         setStatus(SESSION_STATUS.AUTHENTICATED);
@@ -105,9 +102,8 @@ export function AuthProvider({ children }) {
         wasAuthenticated.current = false;
         clearSessionStart();
       }
-    } catch (err) {
+    } catch {
       if (isLoggingOut.current) return;
-      authDebug(new Date().toISOString(), 'validateSession threw:', err);
       if (wasAuthenticated.current) {
         showAlert("error", "We couldn't verify your session. Please log in again.", {
           title: "Session check failed",

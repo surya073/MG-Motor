@@ -2,7 +2,6 @@ import axios from "axios";
 import { env } from "../../config/env";
 import { emitAuthEvent, AUTH_EVENTS } from "./authEvents";
 import { authService } from "./authService";
-import { authDebug } from "../../utils/authDebug";
 import { clearRequestCache } from "./requestCache";
 
 /**
@@ -32,17 +31,10 @@ axiosInstance.interceptors.request.use(async (config) => {
   if (String(config.method || "get").toLowerCase() !== "get") clearRequestCache();
   try {
     const token = await authService.generateAuthToken();
-    // TEMP DEBUG — remove once auth loop is confirmed fixed
-    authDebug(
-      "token generated:",
-      token ? token.substring(0, 20) + "..." : "NULL/EMPTY"
-    );
     if (token) {
       config.headers.Authorization = token;
     }
-  } catch (err) {
-    // TEMP DEBUG — remove once auth loop is confirmed fixed
-    authDebug("generateAuthToken FAILED:", err);
+  } catch {
     // No token available — request proceeds without it; the existing
     // 401 response interceptor below will still catch the resulting
     // auth failure.
@@ -55,17 +47,6 @@ axiosInstance.interceptors.response.use(
   (error) => {
     if (error?.response?.status === 401) {
       authService.clearAuthTokenCache();
-      // TEMP DEBUG — remove once auth loop is confirmed fixed
-      authDebug(
-        "401 response body:",
-        JSON.stringify(error?.response?.data)
-      );
-      authDebug(
-        "request that failed:",
-        error?.config?.url,
-        "had Authorization header:",
-        !!error?.config?.headers?.Authorization
-      );
       emitAuthEvent(AUTH_EVENTS.SESSION_EXPIRED);
     }
     return Promise.reject(error);

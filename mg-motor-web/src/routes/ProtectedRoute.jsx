@@ -3,7 +3,6 @@ import { useAuth } from "../contexts/AuthContext";
 import { SESSION_STATUS } from "../constants/app.constants";
 import { ROUTES } from "../constants/routes.constants";
 import LoadingPage from "../common/LoadingPage/LoadingPage";
-import { authDebug } from "../utils/authDebug";
 
 /**
  * ProtectedRoute.jsx
@@ -19,7 +18,6 @@ import { authDebug } from "../utils/authDebug";
 export default function ProtectedRoute() {
   const { status } = useAuth();
   const location = useLocation();
-  authDebug(new Date().toISOString(), 'ProtectedRoute status:', status);
 
 
   if (status === SESSION_STATUS.UNKNOWN) {
