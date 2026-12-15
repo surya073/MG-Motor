@@ -495,10 +495,22 @@ test('a re-posted Completed test drive fills a missing Test Drive Date on an ord
     const harness = harnessFor(t, { lead: { lead_status: 'Contacted', enquiry_outcome: outcome } });
     const result = await receive(harness, { id: 200001, leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
     assert.deepEqual(result, { ok: true, reason: 'TEST_DRIVE_DATE_UPDATED', zohoLeadId: 'ZL1' }, outcome);
-    assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Test_Drive_Date: '2026-11-19' } }], outcome);
+    // MG holds no First Action Date: the test drive is the first action (15 Dec 2026).
+    assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Test_Drive_Date: '2026-11-19', First_Action_Date: '2026-11-19' } }], outcome);
     assert.equal(harness.db.tables.leads[0].enquiry_outcome, outcome, `${outcome} is kept`);
     assert.ok(timelineChanges(harness).some((c) => c.field === 'test_drive_date'), outcome);
+    assert.ok(timelineChanges(harness).some((c) => c.field === 'first_action_date'), outcome);
   }
+});
+
+test('a re-posted Completed test drive moves a later First Action Date back to the drive', async (t) => {
+  t.mock.method(oemCrmService, 'fetchOemLeadsByIds', async () => [{ First_Action_Date: '2026-11-25' }]);
+  const harness = harnessFor(t, { lead: { lead_status: 'Contacted', enquiry_outcome: 'Retail Order' } });
+  await receive(harness, { id: 200001, leads: [{ id: DS_LEAD_ID }], test_drives: [DRIVE_19_NOV] });
+  assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Test_Drive_Date: '2026-11-19', First_Action_Date: '2026-11-19' } }]);
+  const change = timelineChanges(harness).find((c) => c.field === 'first_action_date');
+  assert.equal(change.from, '2026-11-25');
+  assert.equal(change.to, '2026-11-19');
 });
 
 test('a re-posted Completed test drive writes nothing when MG already has the date', async (t) => {

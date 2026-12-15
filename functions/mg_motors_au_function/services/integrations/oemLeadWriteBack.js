@@ -142,7 +142,14 @@ async function stampTestDriveDateOnly(catalystApp, {
   try {
     const [record] = await zohoCrmService.fetchOemLeadsByIds([mapping.zoho_lead_id]);
     if (!record || record.Test_Drive_Date) return null;
-    await zohoCrmService.updateOemLead(mapping.zoho_lead_id, { Test_Drive_Date: driveDay });
+    const write = { Test_Drive_Date: driveDay };
+    const changes = [testDriveDateChange(driveDay)];
+    const aligned = firstActionFromTestDrive(record, write, mgToday());
+    if (aligned) {
+      write.First_Action_Date = aligned.First_Action_Date;
+      changes.push(aligned.change);
+    }
+    await zohoCrmService.updateOemLead(mapping.zoho_lead_id, write);
     await writeLog(catalystApp, {
       integration_id: integration.ROWID,
       dealer_code: integration.dealer_code,
@@ -152,7 +159,7 @@ async function stampTestDriveDateOnly(catalystApp, {
       external_lead_id: externalLeadId,
       status: 'SUCCESS',
       request_reference: requestReference,
-      field_changes: JSON.stringify([testDriveDateChange(driveDay)]),
+      field_changes: JSON.stringify(changes),
     }, { scenarioCode: 'Happy 5', leadRow: existingLeadRow });
     return { ok: true, reason: 'TEST_DRIVE_DATE_UPDATED', zohoLeadId: mapping.zoho_lead_id };
   } catch (err) {
@@ -166,7 +173,35 @@ function testDriveDateChange(day) {
   return { field: 'test_drive_date', from: '', to: day, source: 'DEALER_STUDIO_TEST_DRIVE' };
 }
 
-async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, now = new Date(), { testDriveAt = null, firstActionAt = null, testDriveCompleted = false } = {}) {
+const PLAIN_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * First Action Date is never later than the Test Drive Date (MG weekly meeting,
+ * 15 Dec 2026): a test drive means the dealer had already contacted the customer,
+ * even when the dealer recorded it in their CRM days later (test drive 18 Nov,
+ * first CRM update 25 Nov -> First Action 18 Nov). `record` is MG's lead as it
+ * stands, `fields` what this update writes. Returns the First_Action_Date to write
+ * and the timeline entry, or null when nothing changes. A test drive dated after
+ * today (a booking) never moves it.
+ */
+function firstActionFromTestDrive(record, fields, today) {
+  const testDrive = String(fields.Test_Drive_Date || record?.Test_Drive_Date || '').slice(0, 10);
+  if (!PLAIN_DATE.test(testDrive) || testDrive > today) return null;
+  const current = String(fields.First_Action_Date || record?.First_Action_Date || '').slice(0, 10);
+  if (PLAIN_DATE.test(current) && current <= testDrive) return null;
+  return {
+    First_Action_Date: testDrive,
+    change: {
+      field: 'first_action_date',
+      from: String(record?.First_Action_Date || '').slice(0, 10),
+      to: testDrive,
+      source: 'TEST_DRIVE_DATE',
+      note: current ? `test drive on ${testDrive} was before the recorded first action (${current})` : `first action is the test drive on ${testDrive}`,
+    },
+  };
+}
+
+async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, now = new Date(), { testDriveAt = null, firstActionAt = null, testDriveCompleted = false, timeline = null } = {}) {
   const firstAction = isFirstActionUpdate(internalUpdate);
   const outcome = String(internalUpdate?.enquiry_outcome || '').trim().toLowerCase();
   // A Dealer Studio post with a Completed test drive dates it even when its outcome
@@ -178,13 +213,23 @@ async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, no
     const [record] = await crmService.fetchOemLeadsByIds([zohoLeadId]);
     if (!record) return {};
     const today = mgToday(now);
-    return {
+    const fields = {
       // A dealer activity dates the first action by when it happened (testDriveDay's
       // rules: a readable time not in the future), else the event day.
       ...(firstAction && !record.First_Action_Date ? { First_Action_Date: testDriveDay(firstActionAt, now) || today } : {}),
       ...(testDrive && !record.Test_Drive_Date ? { Test_Drive_Date: testDriveDay(testDriveAt, now) || today } : {}),
       ...(closed && !record.Sold_Date ? { Sold_Date: today } : {}),
     };
+    // Only when this update writes a date anyway: a test drive earlier than the
+    // first action moves the First Action Date back to it.
+    if (Object.keys(fields).length > 0) {
+      const aligned = firstActionFromTestDrive(record, fields, mgToday(new Date(Math.max(now.getTime(), Date.now()))));
+      if (aligned) {
+        fields.First_Action_Date = aligned.First_Action_Date;
+        if (Array.isArray(timeline)) timeline.push(aligned.change);
+      }
+    }
+    return fields;
   } catch (err) {
     logger.error('crmIntegrationService', `Could not read activity dates for lead ${zohoLeadId}; not stamped`, err);
     return {};
@@ -206,5 +251,6 @@ module.exports = {
   testDriveDay,
   stampTestDriveDateOnly,
   testDriveDateChange,
+  firstActionFromTestDrive,
   leadActivityDateFields,
 };

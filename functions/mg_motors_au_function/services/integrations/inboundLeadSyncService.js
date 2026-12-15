@@ -1574,6 +1574,7 @@ async function attemptInboundLeadUpdateCore(
     return { skipped: true, reason: 'ECHO_SUPPRESSED_INBOUND' };
   }
 
+  const firstActionTimeline = [];
   const zohoApiFields = {
     ...toZohoApiFields(internalUpdate),
     // A replayed event dates the action when it happened, not when it is
@@ -1586,6 +1587,8 @@ async function attemptInboundLeadUpdateCore(
       // An activity that moved the lead on: the First Action Date is its day.
       firstActionAt: activityTrigger
         ? pathPolicy.parseTimestamp(externalRecord[dealerActivityFollowUp.ACTIVITY_FOLLOW_UP]?.first?.at) : null,
+      // First Action Date moved back to an earlier test drive: shown on the lead timeline.
+      timeline: firstActionTimeline,
     })),
     ...(internalUpdate.lead_status === 'Lost Lead' ? fusionLostReasonFields(externalRecord?.[FUSION_LOST_DETAIL]) : {}),
   };
@@ -1593,6 +1596,7 @@ async function attemptInboundLeadUpdateCore(
   if (integration.crm_type === 'DEALER_STUDIO' && zohoApiFields.Test_Drive_Date) {
     fieldChanges.push(testDriveDateChange(zohoApiFields.Test_Drive_Date));
   }
+  fieldChanges.push(...firstActionTimeline);
 
   // Tracked separately from the try/catch below: MG's live Zoho record is
   // the system of record, and once updateOemLead() resolves, that write
