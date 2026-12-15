@@ -482,6 +482,20 @@ function isPauseAuthFailedRetriesEnabled() {
   return String(process.env.PAUSE_AUTH_FAILED_RETRIES ?? '').trim().toLowerCase() !== 'false';
 }
 
+/**
+ * Dealer Unavailable daily reminder (MG weekly meeting, 15 Dec 2026): one email a
+ * day, sent with the daily error report, listing every enquiry still marked Dealer
+ * Unavailable. DEALER_UNAVAILABLE_REMINDER=false turns it off (unset means on).
+ * Recipients: DEALER_UNAVAILABLE_REMINDER_TO_EMAILS, else DAILY_ERROR_REPORT_TO_EMAILS.
+ */
+function getDealerUnavailableReminderConfig() {
+  const own = String(process.env.DEALER_UNAVAILABLE_REMINDER_TO_EMAILS ?? '').trim();
+  return {
+    enabled: String(process.env.DEALER_UNAVAILABLE_REMINDER ?? '').trim().toLowerCase() !== 'false',
+    recipientEnv: own ? 'DEALER_UNAVAILABLE_REMINDER_TO_EMAILS' : 'DAILY_ERROR_REPORT_TO_EMAILS',
+  };
+}
+
 /** LEAD_FACETS_CACHE_SECONDS: how long the Lead Exchange filter data is reused (default 60, 0 off). */
 function getLeadFacetsCacheSeconds() {
   const text = String(process.env.LEAD_FACETS_CACHE_SECONDS ?? '').trim();
@@ -648,6 +662,7 @@ module.exports = {
   getLeadFacetsCacheSeconds,
   isSkipEmptyWebhookSyncLogEnabled,
   isPauseAuthFailedRetriesEnabled,
+  getDealerUnavailableReminderConfig,
   getInboundReplayIdleSkipMinutes,
   getFusionInboundEditFields,
   isUsageLogEnabled,

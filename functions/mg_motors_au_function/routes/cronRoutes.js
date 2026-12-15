@@ -19,6 +19,7 @@ const { backfillPendingOutcome } = require('../services/integrations/pendingOutc
 const { backfillNotQualifiedOutcome } = require('../services/integrations/notQualifiedOutcomeBackfillService');
 const { sendTestLead } = require('../services/integrations/testLeadService');
 const dailyErrorReportService = require('../services/integrations/dailyErrorReportService');
+const dealerUnavailableReminderService = require('../services/integrations/dealerUnavailableReminderService');
 const webhookEventRetention = require('../services/integrations/webhookEventRetention');
 const logger = require('../utils/logger');
 const usageContext = require('../services/usageContext');
@@ -662,6 +663,14 @@ router.post('/cron/daily-error-report', async (req, res) => {
   try {
     const catalystApp = usageContext.initialize(catalyst, req);
     const report = await dailyErrorReportService.sendDailyErrorReport(catalystApp);
+    // The Dealer Unavailable reminder goes out with the daily report, as its own email.
+    let dealerUnavailableReminder;
+    try {
+      dealerUnavailableReminder = await dealerUnavailableReminderService.sendDealerUnavailableReminder(catalystApp);
+    } catch (reminderErr) {
+      logger.error('cronRoutes', 'Dealer Unavailable reminder within the daily report failed', reminderErr);
+      dealerUnavailableReminder = { error: reminderErr.message };
+    }
     let webhookEventRetentionResult;
     try {
       webhookEventRetentionResult = await webhookEventRetention.purgeOldWebhookEvents(catalystApp);
@@ -669,12 +678,33 @@ router.post('/cron/daily-error-report', async (req, res) => {
       logger.error('cronRoutes', 'Webhook event retention within the daily report failed', retentionErr);
       webhookEventRetentionResult = { error: retentionErr.message };
     }
-    res.status(200).json({ success: true, report, webhookEventRetention: webhookEventRetentionResult });
+    res.status(200).json({ success: true, report, dealerUnavailableReminder, webhookEventRetention: webhookEventRetentionResult });
   } catch (err) {
     logger.error('cronRoutes', 'Daily error report cron failed', err);
     res.status(502).json({ success: false, error: err.message });
   }
 });
+/**
+ * Dealer Unavailable reminder on demand (it also runs with the daily error report).
+ * Body: { dryRun: true } lists the stuck enquiries without sending the email.
+ */
+router.post('/cron/dealer-unavailable-reminder', async (req, res) => {
+  const providedSecret = req.headers['x-cron-secret'];
+  if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+  try {
+    const catalystApp = usageContext.initialize(catalyst, req);
+    const result = await dealerUnavailableReminderService.sendDealerUnavailableReminder(catalystApp, {
+      dryRun: req.body?.dryRun === true,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    logger.error('cronRoutes', 'Dealer Unavailable reminder cron failed', err);
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
 /**
  * Sends a single test alert through the configured channel so email
  * delivery can be proven without waiting for a real Unhappy path to
