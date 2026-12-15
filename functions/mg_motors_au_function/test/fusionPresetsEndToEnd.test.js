@@ -73,7 +73,8 @@ test('Happy 1: a new lead is created with every field on Fusion\'s lists and no 
   assert.equal(result.ok, true);
   assert.deepEqual(calls.create[0], {
     refID: 'ENQ-1',
-    'contact.firstName': 'Jane Citizen',
+    'contact.firstName': 'Jane',
+    'contact.lastName': 'Citizen',
     'contact.phone': '0412345678',
     'contact.email': 'jane@example.com',
     'contact.areaCode': '7250',

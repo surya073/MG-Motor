@@ -49,19 +49,37 @@ const DERIVED_SOURCE_FIELDS = Object.freeze({
   last_name: 'customer_name',
 });
 
+/**
+ * The full name split the way MG stores it when we write it back
+ * (oemFieldTranslation.toZohoApiFields): the first word is the first name and
+ * the rest the last name. A single word goes out as the first name with no last
+ * name, as before, so nothing is cleared at the dealer.
+ */
+function splitFullName(fullName) {
+  const parts = String(fullName ?? '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { first_name: parts[0] || '', last_name: undefined };
+  return { first_name: parts[0], last_name: parts.slice(1).join(' ') };
+}
+
 function deriveSourceFields(lead) {
   const channel = String(lead?.lead_source || '').toLowerCase().replace(/[^a-z]/g, '');
   let enquiryChannel = 'Internet';
   if (channel === 'phone') enquiryChannel = 'Phone';
   else if (channel === 'walkin') enquiryChannel = 'Walk In';
-  // Without stored parts the full name goes out as the first name, as it
-  // always has, and no last name is sent, so none is cleared at the dealer.
   const hasNameParts = ['first_name', 'last_name'].some((field) => String(lead?.[field] ?? '').trim() !== '');
+  // Every dealer CRM (Dealer Studio, Fusion SD, AutoPlay and any added later)
+  // gets the name as first + last parts. Sent the full name as the first name
+  // with no last name, a CRM that keeps its own last name posts back
+  // "<full name> <its last name>"; MG took that as a dealer edit and every round
+  // trip appended the surname again ("Lyall Stevens STEVENS STEVENS"; MG weekly
+  // meeting, 15 Dec 2026). Sent the parts as MG stores them, what comes back
+  // joins to MG's own name: no change. Stored parts (LEAD_NAME_PARTS) win.
+  const split = hasNameParts ? null : splitFullName(lead?.customer_name);
   return {
     enquiry_channel: enquiryChannel,
     lead_origin: 'Manufacturer Lead',
-    first_name: hasNameParts ? String(lead.first_name ?? '') : String(lead?.customer_name ?? ''),
-    last_name: hasNameParts ? String(lead.last_name ?? '') : undefined,
+    first_name: hasNameParts ? String(lead.first_name ?? '') : split.first_name,
+    last_name: hasNameParts ? String(lead.last_name ?? '') : split.last_name,
   };
 }
 
@@ -331,6 +349,7 @@ module.exports = {
   parseTriState,
   DERIVED_SOURCE_FIELDS,
   deriveSourceFields,
+  splitFullName,
   missingDeliveryMappingFields,
   mapZohoLeadToExternal,
   mapExternalLeadToZoho,

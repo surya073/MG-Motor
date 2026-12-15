@@ -43,6 +43,7 @@
  * Malformed entries are skipped, never thrown on.
  */
 
+const { isRepeatedNameEcho } = require('../customerNameEcho');
 const { PROVIDER_NAME } = require('./dealerStudioPayload');
 const { TEST_DRIVE_AT, TEST_DRIVE_COMPLETED, latestTimestamp } = require('./testDriveDate');
 
@@ -234,7 +235,7 @@ const asBoolean = (value) => ['true', '1', 'yes', 'y'].includes(String(value ?? 
 const squash = (value) => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 const SAME_VALUE = Object.freeze({
-  customer_name: (a, b) => squash(a) === squash(b),
+  customer_name: (a, b) => squash(a) === squash(b) || isRepeatedNameEcho(a, b),
   email_address: (a, b) => squash(a) === squash(b),
   mobile_number: (a, b) => phoneDigits(a) !== '' && phoneDigits(a) === phoneDigits(b),
   postcode: (a, b) => squash(a) === squash(b),
@@ -389,6 +390,7 @@ module.exports = {
   translateDealerStudioWebhook,
   mayApplyTestDriveOutcome,
   dropFormattingOnlyChanges,
+  isRepeatedNameEcho,
   isOurProvider,
   DEFAULT_STATUS_TARGET,
   DEFAULT_OUTCOME_TARGET,

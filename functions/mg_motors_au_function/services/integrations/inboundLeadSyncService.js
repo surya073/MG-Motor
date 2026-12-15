@@ -33,6 +33,7 @@ const {
   isKeepOutboundRetryOnInboundEnabled,
 } = require('../../config/env');
 const { leadActivityDateFields, stampTestDriveDateOnly, testDriveDateChange } = require('./oemLeadWriteBack');
+const { isRepeatedNameEcho } = require('./customerNameEcho');
 const leadActivityService = require('./leadActivityService');
 const leadFingerprintService = require('./leadFingerprintService');
 const leadMappingService = require('./leadMappingService');
@@ -1126,8 +1127,20 @@ async function attemptInboundLeadUpdateCore(
 
   // Dealer Studio re-posts every field on every change, in its own formatting: only a real
   // difference from MG's value is an edit (see dropFormattingOnlyChanges).
-  const formattingOnlyDropped = integration.crm_type === 'DEALER_STUDIO'
+  let formattingOnlyDropped = integration.crm_type === 'DEALER_STUDIO'
     ? dropFormattingOnlyChanges(mappedUpdate, existingLeadRow) : 0;
+
+  // Every dealer CRM: a name that is MG's name with its own words added again
+  // ("Lyall Stevens STEVENS") is the dealer's last name echoed on top of the full
+  // name, not an edit; taking it grew the name on every round trip (MG weekly
+  // meeting, 15 Dec 2026). A real name change still applies.
+  if (
+    mappedUpdate.customer_name !== undefined &&
+    isRepeatedNameEcho(mappedUpdate.customer_name, existingLeadRow.customer_name)
+  ) {
+    delete mappedUpdate.customer_name;
+    formattingOnlyDropped += 1;
+  }
 
   const statusFieldMapping = fieldMappings.find((m) => m.source_field === 'lead_status');
   const statusTargetField = statusFieldMapping ? statusFieldMapping.target_field : 'status';
@@ -1403,6 +1416,11 @@ async function attemptInboundLeadUpdateCore(
     return formattingOnlyDropped > 0
       ? { skipped: true, reason: 'NO_CHANGES' }
       : { skipped: true, reason: 'OUTCOME_NOT_MOVED_BACKWARDS' };
+  }
+
+  // Only an echoed name came in (any CRM): nothing changed, nothing is wrong.
+  if (Object.keys(mappedUpdate).length === 0 && formattingOnlyDropped > 0 && !isStatusSync) {
+    return { skipped: true, reason: 'NO_CHANGES' };
   }
 
   if (Object.keys(mappedUpdate).length === 0) {

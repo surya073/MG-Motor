@@ -134,7 +134,7 @@ const NAME_FIELDS = [
   { source_field: 'last_name', target_field: 'contact.lastName', data_type: 'string', required: false },
 ];
 
-test('Fusion receives the stored first and last name; a lead without them sends its full name, as today', () => {
+test('Fusion receives the stored first and last name; a lead without them sends its full name split the same way', () => {
   const fusion = (lead, operation) => buildOutboundPayload(
     { customer_name: 'Jane Citizen', lead_status: '', ...lead }, NAME_FIELDS, [], { crmType: 'FUSION_SD', operation }
   );
@@ -145,8 +145,9 @@ test('Fusion receives the stored first and last name; a lead without them sends 
 
   for (const operation of ['CREATE_LEAD', 'UPDATE_LEAD']) {
     const whole = fusion({}, operation);
-    assert.equal(whole['contact.firstName'], 'Jane Citizen', operation);
-    assert.ok(!('contact.lastName' in whole), `${operation}: no last name is sent, so none is cleared`);
+    // 15 Dec 2026: never the full name as the first name (the surname echo loop).
+    assert.equal(whole['contact.firstName'], 'Jane', operation);
+    assert.equal(whole['contact.lastName'], 'Citizen', operation);
   }
 
   const lastOnly = fusion({ first_name: '', last_name: 'Citizen' }, 'CREATE_LEAD');
