@@ -2,7 +2,8 @@
 
 const express = require('express');
 const catalyst = require('zcatalyst-sdk-node');
-const { getZohoConfig, isFusionInboundV2Enabled } = require('../config/env');
+const crypto = require('crypto');
+const { getZohoConfig, isFusionInboundV2Enabled, getEmailNotificationAdapterConfig } = require('../config/env');
 const { syncDealersCoalesced } = require('../services/dealerSyncService');
 const { syncLeadsByIds, syncModifiedLeads } = require('../services/leadSyncService');
 const zohoCrmService = require('../services/zohoCrmService');
@@ -295,6 +296,57 @@ router.post('/webhooks/dealers/:dealerCode', express.raw({ type: 'application/js
   } catch (err) {
     logger.error('webhookRoutes', `Dealer webhook failed for ${dealerCode}`, err);
     res.status(500).json({ error: 'INTERNAL_ERROR' });
+  }
+});
+
+/**
+ * Email-notification adapter, SHADOW MODE (Dec 2026). An inbound-mail provider
+ * posts each email a dealer CRM sent to the middleware inbox (DealerSocket,
+ * AutoGate, Voyager: CRMs with no API for us). The email is deduplicated by its
+ * Message-ID, read with the CRM's template and matched to an MG lead; what it
+ * would change is logged and returned. Nothing is written to MG. Answers 404
+ * unless EMAIL_NOTIFICATION_ADAPTER is on and the dealer's integration is an
+ * EMAIL_NOTIFICATION one, so it changes nothing for any existing dealer.
+ */
+router.post('/webhooks/email/:dealerCode', express.raw({ type: '*/*', limit: '10mb' }), async (req, res) => {
+  const config = getEmailNotificationAdapterConfig();
+  if (!config.enabled) return res.status(404).json({ error: 'NOT_FOUND' });
+  const provided = Buffer.from(String(req.headers['x-email-inbound-secret'] || ''));
+  const expected = Buffer.from(config.secret);
+  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+    return res.status(401).json({ error: 'UNAUTHORIZED' });
+  }
+  const catalystApp = usageContext.initialize(catalyst, req);
+  const { dealerCode } = req.params;
+  usageContext.annotate({ dealerCode, channel: 'email' });
+  try {
+    const integration = await crmIntegrationService.getIntegrationByDealerCode(catalystApp, dealerCode);
+    if (!integration || integration.crm_type !== 'EMAIL_NOTIFICATION' || !isEnabled(integration.inbound_enabled)) {
+      return res.status(404).json({ error: 'INTEGRATION_NOT_CONFIGURED' });
+    }
+    const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body || {}));
+    let payload;
+    try {
+      payload = JSON.parse(rawBody.toString('utf8'));
+    } catch {
+      return res.status(400).json({ error: 'EMAIL_PAYLOAD_NOT_JSON' });
+    }
+    const { normaliseEmail } = require('../services/integrations/emailNotifications/emailMessage');
+    const { processInboundEmail } = require('../services/integrations/emailNotifications/emailNotificationService');
+    const { templateFor } = require('../services/integrations/emailNotifications/emailTemplates');
+    const { dedupeKey } = normaliseEmail(payload);
+    const { isDuplicate, inProgress, eventRowId } = await crmIntegrationService.checkAndRecordWebhookEvent(
+      catalystApp, integration, rawBody, dedupeKey
+    );
+    if (inProgress) return res.status(202).json({ ok: true, status: 'IN_PROGRESS' });
+    if (isDuplicate) return res.status(200).json({ ok: true, status: 'DUPLICATE' });
+    const result = await processInboundEmail(catalystApp, integration, payload, { template: templateFor(integration) });
+    logger.info('webhookRoutes', `Email notification for ${dealerCode} (shadow): ${result.verdict} ${JSON.stringify(result.counts || {})}`);
+    if (eventRowId) await crmIntegrationService.markWebhookEventStatus(catalystApp, eventRowId, 'SUCCESS', `SHADOW:${result.verdict}`);
+    return res.status(200).json({ ok: true, ...result });
+  } catch (err) {
+    logger.error('webhookRoutes', `Email notification for ${dealerCode} failed`, err);
+    return res.status(500).json({ error: 'EMAIL_NOTIFICATION_FAILED' });
   }
 });
 

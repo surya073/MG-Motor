@@ -685,6 +685,33 @@ router.post('/cron/daily-error-report', async (req, res) => {
   }
 });
 /**
+ * Email-notification adapter preview (read-only): reads one sample notification
+ * email with a draft template and says, per notification, which MG lead it
+ * matches and what it would change. Writes nothing anywhere. Used to build and
+ * prove a CRM's template from a real sample (DealerSocket screen-share).
+ * Body: { dealerCode, template, email }.
+ */
+router.post('/cron/email-notification-preview', async (req, res) => {
+  const providedSecret = req.headers['x-cron-secret'];
+  if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+  const { dealerCode, template, email } = req.body || {};
+  if (!dealerCode || !template || typeof template !== 'object' || !email || typeof email !== 'object') {
+    return res.status(400).json({ success: false, error: 'dealerCode, template and email are required' });
+  }
+  try {
+    const catalystApp = usageContext.initialize(catalyst, req);
+    const { processInboundEmail } = require('../services/integrations/emailNotifications/emailNotificationService');
+    const result = await processInboundEmail(catalystApp, { dealer_code: String(dealerCode) }, email, { template });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    logger.error('cronRoutes', 'Email notification preview failed', err);
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+/**
  * Dealer Unavailable reminder on demand (it also runs with the daily error report).
  * Body: { dryRun: true } lists the stuck enquiries without sending the email.
  */

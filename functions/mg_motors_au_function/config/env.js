@@ -488,6 +488,21 @@ function isPauseAuthFailedRetriesEnabled() {
  * Unavailable. DEALER_UNAVAILABLE_REMINDER=false turns it off (unset means on).
  * Recipients: DEALER_UNAVAILABLE_REMINDER_TO_EMAILS, else DAILY_ERROR_REPORT_TO_EMAILS.
  */
+/**
+ * Email-notification adapter (DealerSocket / AutoGate / Voyager investigation,
+ * Dec 2026). EMAIL_NOTIFICATION_ADAPTER=true opens POST /webhooks/email/:dealerCode,
+ * which reads notifications in SHADOW mode only (nothing is written to MG).
+ * EMAIL_INBOUND_SECRET is the shared secret the inbound-mail provider sends in the
+ * X-Email-Inbound-Secret header. Unset: the route answers 404.
+ */
+function getEmailNotificationAdapterConfig() {
+  const secret = String(process.env.EMAIL_INBOUND_SECRET ?? '').trim();
+  return {
+    enabled: String(process.env.EMAIL_NOTIFICATION_ADAPTER ?? '').trim().toLowerCase() === 'true' && secret.length >= 16,
+    secret,
+  };
+}
+
 function getDealerUnavailableReminderConfig() {
   const own = String(process.env.DEALER_UNAVAILABLE_REMINDER_TO_EMAILS ?? '').trim();
   return {
@@ -663,6 +678,7 @@ module.exports = {
   isSkipEmptyWebhookSyncLogEnabled,
   isPauseAuthFailedRetriesEnabled,
   getDealerUnavailableReminderConfig,
+  getEmailNotificationAdapterConfig,
   getInboundReplayIdleSkipMinutes,
   getFusionInboundEditFields,
   isUsageLogEnabled,
