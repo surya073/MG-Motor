@@ -2,7 +2,29 @@
 
 **As of:** 19 Nov 2026, 18:35 AEDT · **Project:** MG AU Catalyst (`818000000022001`, Development)
 
-## Summary
+## Update, 15 Dec 2026: resolved, Zoho is delivering
+
+Zoho began delivering watch notifications to MG AU on **14 Dec 2026 at 21:00:39 AEDT**. Checked in the Catalyst access and application logs on 15 Dec, about 13:35 AEDT:
+
+| Check | Result |
+|---|---|
+| Zoho POSTs to `/webhooks/crm-notify`, 19 Nov to 13 Dec | None (only a few GET probes, rejected with 401) |
+| Zoho POSTs since 14 Dec, 21:00 AEDT | Steady, in bursts that follow user edits; all **HTTP 200** |
+| Channel | `1795050009311` (the live channel; no new channel was needed) |
+| `project` field in the `crm_notify` log line | `818000000022001` |
+| Rejected deliveries (bad token) | None |
+| Outcomes | `processed` and `unchanged` for Leads insert/update |
+| Failures | 2 at 09:53 AEDT on 15 Dec, both for lead `44707000063149041`: several notifications for the same lead arrived within a second, and the extras were deferred because another sync held the lead's claim. That is expected; the catch-up sweep re-reads them. |
+
+The cause of the fix is not visible from our side, because Catalyst logs show the sender only as its internal proxy address. If a Zoho ticket was raised, ask Zoho what changed, then close the ticket.
+
+**Polling sweep reduced.** Now that the webhook carries changes in real time, the Catalyst cron `oem_lead_catchup` (`POST /cron/sync-modified-leads`) was changed on 15 Dec 2026 from every 10 minutes (`*/10 * * * *`) to **hourly at :07** (`7 * * * *`, Australia/Sydney), which reduces its runs from 144 to 24 a day. It is offset from :00 because the cron pool runs one job at a time and `fast-recover` runs at :00/:15/:30/:45. Nothing is missed: each run reads every OEM lead modified since the last clean run, with a 2-minute overlap.
+
+**Trade-off:** if Zoho stops delivering again, OEM changes take up to an hour (not 10 minutes) to reach MG. To check, look for `{"event":"crm_notify",...}` lines in the application log; if they stop while users are editing leads, delivery has stopped again.
+
+The rest of this document is the original 19 Nov investigation, kept for reference.
+
+## Summary (19 Nov)
 
 The OEM CRM watch webhook is not working because **Zoho is not sending notifications**. Everything on the MG AU side checks out. Leads still reach MG, but only through the 10-minute polling sweep (`/cron/sync-modified-leads`).
 

@@ -136,3 +136,5 @@ Anything not measured is marked "not tested" — never extrapolated.
 | Failure | returns 502; the watermark is the start of the last Incremental run with zero failed records, so a run with failures is re-read next time | `getIncrementalWatermark` |
 
 Verify before enabling: the real function limit (§3.3) and one manual run in the target environment.
+
+**Live setting (15 Dec 2026):** the Development cron `oem_lead_catchup` runs this route **hourly at :07** (`7 * * * *`, Australia/Sydney) as a Webhook-type cron. It was every 10 minutes until the OEM watch webhook started delivering on 14 Dec; the webhook now carries changes in real time, and this sweep is only the safety net.

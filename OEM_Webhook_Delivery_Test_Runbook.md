@@ -1,5 +1,7 @@
 # OEM webhook delivery test: runbook
 
+> **Update, 15 Dec 2026:** not needed for now. Zoho has delivered to MG AU's `crm-notify` URL on channel `1795050009311` since 14 Dec 2026, 21:00:39 AEDT (see `OEM_Webhook_Delivery_Status_2026-11-19.md`). Keep this runbook in case delivery stops again. The catch-up sweep `/cron/sync-modified-leads` now runs hourly at :07, not every 10 minutes.
+
 **Goal:** find out whether Zoho will deliver OEM CRM notifications to *any* address for this user, and whether the problem is MG AU's `*.catalystserverless.com.au` URL. About 20–30 minutes. Read-only for MG data. It creates two **temporary** watch channels and deletes them at the end.
 
 **Why:** on 18 Nov, 08:17–08:57 IST, Zoho made 50 deliveries to the trial's India URL (`*.catalystserverless.in`, sender `101.97.36.36`), while MG AU's channel `1794963606585` was live for the same user and the same events. MG AU's access logs show no Zoho call, ever, from 16 Nov to now.
@@ -104,7 +106,7 @@ The channels expire in an hour anyway; deleting them just keeps things tidy.
    Without `module: "Leads"` the route returns 202 and ignores the call. This counts against the org's daily webhook limit.
 3. **Relay (stopgap only).** A minimal forwarder outside Catalyst AU that passes the body to MG AU unchanged. It is one more component to own.
 
-**Meanwhile:** reducing the `/cron/sync-modified-leads` interval from 10 to 2–3 minutes shortens the delay, at the cost of some extra API calls.
+**Meanwhile:** reducing the `/cron/sync-modified-leads` interval (cron `oem_lead_catchup`, hourly at :07 since 15 Dec 2026) to 2–3 minutes shortens the delay, at the cost of some extra API calls.
 
 ## 7. If Zoho is the problem: ticket text
 
