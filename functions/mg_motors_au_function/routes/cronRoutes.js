@@ -722,6 +722,13 @@ router.post('/cron/test-alert', async (req, res) => {
     const catalystApp = usageContext.initialize(catalyst, req);
     const integrationAlertService = require('../services/integrations/integrationAlertService');
 
+    // { all: true }: one [TEST] sample of every email the lead exchange sends.
+    if (req.body?.all === true) {
+      const { sendAllTestEmails } = require('../services/integrations/testEmailService');
+      const all = await sendAllTestEmails(catalystApp);
+      return res.status(200).json({ success: all.sent === all.total, smtpConfigured: integrationAlertService.smtpConfigured(), ...all });
+    }
+
     const result = await integrationAlertService.sendTestAlert(catalystApp);
 
     res.status(200).json({
