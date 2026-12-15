@@ -91,8 +91,11 @@ function mgToday(now = new Date()) {
  * record cannot be read, nothing is stamped and the dealer update still applies.
  */
 // Closed Date (Sold_Date): the outcome becomes retail (Purchase), on-sold demo, fleet,
-// lost or outcome not required; a Lost Lead status closes the lead too.
+// lost or outcome not required; a Lost Lead or Not Qualified status closes the lead
+// too, dated the day the status changed (Not Qualified: MG weekly meeting, 15 Dec 2026).
 const CLOSED_OUTCOMES = new Set(['purchase', 'retail order', 'on-sold', 'on-sold demo', 'fleet order', 'lost', 'outcome not required']);
+
+const CLOSING_STATUSES = new Set(['Lost Lead', 'Not Qualified']);
 
 // An outcome that is still open records no action (MG Leads.Enquiry_Outcome).
 const OPEN_ENQUIRY_OUTCOMES = new Set(['', '-none-', '(required)', 'outcome pending', 'no outcome']);
@@ -169,7 +172,7 @@ async function leadActivityDateFields(crmService, zohoLeadId, internalUpdate, no
   // A Dealer Studio post with a Completed test drive dates it even when its outcome
   // is a sale (Retail Order) or the drive's outcome could not move MG backwards.
   const testDrive = outcome === 'test drive' || testDriveCompleted === true;
-  const closed = CLOSED_OUTCOMES.has(outcome) || internalUpdate?.lead_status === 'Lost Lead';
+  const closed = CLOSED_OUTCOMES.has(outcome) || CLOSING_STATUSES.has(internalUpdate?.lead_status);
   if (!firstAction && !testDrive && !closed) return {};
   try {
     const [record] = await crmService.fetchOemLeadsByIds([zohoLeadId]);
@@ -197,6 +200,7 @@ module.exports = {
   stampOemDealerIds,
   mgToday,
   CLOSED_OUTCOMES,
+  CLOSING_STATUSES,
   OPEN_ENQUIRY_OUTCOMES,
   isFirstActionUpdate,
   testDriveDay,

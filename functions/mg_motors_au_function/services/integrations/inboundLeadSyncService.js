@@ -905,6 +905,9 @@ const FUSION_LOST_STATUS = 'Lost Lead';
 
 const FUSION_LOST_OUTCOME = 'Lost';
 
+// MG's Enquiry Status for a lead the dealer has disqualified (closes it as Lost).
+const NOT_QUALIFIED_STATUS = 'Not Qualified';
+
 const FUSION_FINAL_OUTCOMES = new Set(['purchase', 'retail order', 'on-sold', 'on-sold demo', 'fleet order', 'lost']);
 
 function hasProgressedBeyondWaiting(mgStatus) {
@@ -1285,6 +1288,22 @@ async function attemptInboundLeadUpdateCore(
     (mappedUpdate.enquiry_outcome === undefined ||
       mappedUpdate.enquiry_outcome === 'Test Drive') &&
     !['lost lead', 'lost'].includes(String(existingLeadRow.lead_status ?? '').trim().toLowerCase()) &&
+    !FUSION_FINAL_OUTCOMES.has(String(existingLeadRow.enquiry_outcome ?? '').trim().toLowerCase())
+  ) {
+    mappedUpdate.enquiry_outcome = FUSION_LOST_OUTCOME;
+  }
+
+  // A dealer that moves the lead to Not Qualified (from any CRM) has closed it, so
+  // MG's Enquiry Outcome becomes "Lost" too, not Outcome Pending (MG weekly meeting,
+  // 15 Dec 2026). The Closed Date (Sold_Date) is then stamped with the day the status
+  // changed (leadActivityDateFields). Same guards as Lost above: only when the lead is
+  // not already Not Qualified in MG, and an order outcome is never replaced.
+  if (
+    isStatusSync &&
+    mappedUpdate.lead_status === NOT_QUALIFIED_STATUS &&
+    (mappedUpdate.enquiry_outcome === undefined ||
+      mappedUpdate.enquiry_outcome === 'Test Drive') &&
+    String(existingLeadRow.lead_status ?? '').trim().toLowerCase() !== 'not qualified' &&
     !FUSION_FINAL_OUTCOMES.has(String(existingLeadRow.enquiry_outcome ?? '').trim().toLowerCase())
   ) {
     mappedUpdate.enquiry_outcome = FUSION_LOST_OUTCOME;

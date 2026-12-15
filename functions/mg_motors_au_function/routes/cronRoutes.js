@@ -16,6 +16,7 @@ const { backfillTestDriveContacted } = require('../services/integrations/testDri
 const { backfillActivityFollowUps } = require('../services/integrations/activityFollowUpBackfillService');
 const { backfillFusionPendingLost } = require('../services/integrations/pendingLostBackfillService');
 const { backfillPendingOutcome } = require('../services/integrations/pendingOutcomeBackfillService');
+const { backfillNotQualifiedOutcome } = require('../services/integrations/notQualifiedOutcomeBackfillService');
 const { sendTestLead } = require('../services/integrations/testLeadService');
 const dailyErrorReportService = require('../services/integrations/dailyErrorReportService');
 const webhookEventRetention = require('../services/integrations/webhookEventRetention');
@@ -246,6 +247,38 @@ router.post('/cron/backfill-dealer-studio-lost-outcome', async (req, res) => {
     res.status(200).json({ success: true, ...result });
   } catch (err) {
     logger.error('cronRoutes', 'Dealer Studio Lost outcome backfill failed', err);
+    res.status(502).json({ success: false, error: err.message });
+  }
+});
+
+// One-off, idempotent (MG, 15 Dec 2026): leads MG holds as Not Qualified get
+// Enquiry_Outcome = Lost and the Closed Date (Sold_Date) of the day they became Not
+// Qualified (re-checked live in the OEM CRM; order outcomes and existing dates are
+// never replaced; duplicates left out). Paged: repeat with nextAfterRowId until
+// done. Body (optional): { dryRun, limit, afterRowId, dealerCodes }. Dry run first.
+router.post('/cron/backfill-not-qualified-outcome', async (req, res) => {
+  const providedSecret = req.headers['x-cron-secret'];
+  if (!providedSecret || providedSecret !== process.env.CRON_SECRET) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  try {
+    const catalystApp = usageContext.initialize(catalyst, req);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const result = await backfillNotQualifiedOutcome(catalystApp, {
+      dealerCodes: body.dealerCodes,
+      afterRowId: body.afterRowId,
+      limit: body.limit,
+      dryRun: body.dryRun === true,
+      deadline: Date.now() + 20000,
+    });
+    logger.info('cronRoutes', 'Not Qualified outcome backfill page', {
+      dryRun: result.dryRun, scanned: result.scanned, updated: result.updated.length,
+      skipped: result.skipped.length, failed: result.failed.length, done: result.done,
+    });
+    res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    logger.error('cronRoutes', 'Not Qualified outcome backfill failed', err);
     res.status(502).json({ success: false, error: err.message });
   }
 });

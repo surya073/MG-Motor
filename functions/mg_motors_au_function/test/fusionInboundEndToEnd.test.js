@@ -87,7 +87,7 @@ test('Happy 2: a signed "Prospect Lost" sets MG to Not Qualified', async (t) => 
   const h = await buckby(t, { mgStatus: 'Follow-up 2' });
   const result = await h.deliver(fixtures.inboundFlatWebhookPayload({ status: 'Prospect Lost' }));
   assert.equal(result.status, 200);
-  assert.deepEqual(h.oemWrites[0].fields, { Lead_Status: 'Not Qualified' });
+  assert.deepEqual(h.oemWrites[0].fields, { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' });
 });
 
 test('a signed Fusion "Open" for a progressed lead is acknowledged and changes nothing', async (t) => {

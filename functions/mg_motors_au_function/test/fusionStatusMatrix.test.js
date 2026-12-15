@@ -66,7 +66,7 @@ for (const [mg, fusion, expected] of APPLIED) {
     assert.equal(result.held, undefined);
     const lost = expected === 'Lost Lead'
       ? { Enquiry_Outcome: 'Lost', Reason_for_Lost: 'Bought Other Make', Reason_For_Loss_Other: 'Dealer (Fusion): Bought Another Brand', Lost_Date: '2026-10-28' }
-      : {};
+      : { Enquiry_Outcome: 'Lost' }; // Not Qualified closes the lead as Lost too (15 Dec 2026)
     assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Lead_Status: expected, ...lost } }]);
     assert.equal(harness.db.tables.leads[0].lead_status, expected);
   });
@@ -176,14 +176,24 @@ for (const [mg, outcome, expected] of OUTCOMES) {
   });
 }
 
-test('an outcome set after a Fusion update is not mistaken for an echo', async (t) => {
+test('the Lost outcome a Fusion Prospect Lost sets is not sent back to Fusion (no echo)', async (t) => {
+  const harness = harnessAt(t, 'Not Contacted');
+  await receive(harness, body('Prospect Lost'));
+  assert.equal(harness.db.tables.leads[0].enquiry_outcome, 'Lost');
+  const calls = fakeAdapter(t, { updateLead: async () => ({ httpStatus: 200, raw: {} }) });
+  const result = await crmIntegrationService.syncLeadToExternalCrm(harness.db.app, harness.integration, harness.leadRow());
+  assert.equal(result.reason, 'ECHO_SUPPRESSED_OUTBOUND');
+  assert.equal(calls.update.length, 0);
+});
+
+test('an outcome MG sets after a Fusion update is not mistaken for an echo', async (t) => {
   const harness = harnessAt(t, 'Not Contacted');
   await receive(harness, body('Prospect Lost'));
   const calls = fakeAdapter(t, { updateLead: async () => ({ httpStatus: 200, raw: {} }) });
-  harness.db.tables.leads[0].enquiry_outcome = 'Lost';
+  harness.db.tables.leads[0].enquiry_outcome = 'Purchase';
   const result = await crmIntegrationService.syncLeadToExternalCrm(harness.db.app, harness.integration, harness.leadRow());
   assert.equal(calls.update.length, 1, JSON.stringify(result));
-  assert.equal(calls.update[0].enquiryStatus, 'Lost');
+  assert.equal(calls.update[0].enquiryStatus, 'Won');
 });
 
 // Lost reason (28 Oct 2026): onto MG's Reason_for_Lost picklist, Fusion's own
@@ -221,7 +231,7 @@ test('Lost without a reason writes only the status', async (t) => {
 test('a reason sent with Prospect Lost or Open is not written (Fusion applies it only to Lost)', async (t) => {
   const harness = harnessAt(t, 'Not Contacted');
   await receive(harness, body('Prospect Lost', { lostReason: 'Bought-Private' }));
-  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified' });
+  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' });
 });
 
 // MG, 28 Oct 2026: tick "Lead Exchanged" in MG when the dealer accepts the lead.

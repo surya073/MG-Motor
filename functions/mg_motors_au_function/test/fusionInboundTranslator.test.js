@@ -188,7 +188,7 @@ test('flag on: Fusion\'s code form prospectLost maps like Prospect Lost (MG Not 
   const result = await receive(harness, { ...REWORKED_BODY, enquiryStatus: 'prospectLost' });
   assert.equal(result.ok, true);
   assert.equal(result.held, undefined);
-  assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Qualified' } }]);
+  assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' } }]);
 });
 
 test('flag on: a status under a name we do not read is logged as a mapping failure, without its value, and not written', async (t) => {

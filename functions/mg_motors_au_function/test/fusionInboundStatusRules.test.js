@@ -156,7 +156,7 @@ test('Happy 2: Fusion "Prospect Lost" moves MG to Not Qualified', async (t) => {
   const harness = buckby(t, 'Follow-up 1');
   const result = await fusionStatus(harness, 'Prospect Lost');
   assert.equal(result.ok, true);
-  assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Qualified' } }]);
+  assert.deepEqual(harness.oemWrites, [{ zohoLeadId: 'ZL1', fields: { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' } }]);
 });
 
 test('a dealer status with no mapping row is still held for an MG decision (Unhappy 4), as today', async (t) => {
@@ -221,5 +221,5 @@ test('Fusion "Prospect Lost" for a Contacted lead (sent as Open) is a real chang
   const harness = buckby(t, 'Contacted');
   const result = await fusionStatus(harness, 'Prospect Lost');
   assert.equal(result.ok, true);
-  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified' });
+  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' });
 });

@@ -60,7 +60,7 @@ test('the review\'s case: a newer Prospect Lost, then an older Lost arriving lat
   const h = await fusionDealer(t);
   const newer = await h.deliver(fixtures.inboundFlatWebhookPayload({ status: 'Prospect Lost', pushed_at: LATER }));
   assert.equal(newer.status, 200);
-  assert.deepEqual(h.oemWrites.map((w) => w.fields), [{ Lead_Status: 'Not Qualified' }]);
+  assert.deepEqual(h.oemWrites.map((w) => w.fields), [{ Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' }]);
   assert.equal(h.mapping().last_inbound_event_at, '2026-11-18 23:30:00');
 
   const older = await h.deliver(fixtures.inboundFlatWebhookPayload({ status: 'Lost', pushed_at: EARLY }));

@@ -90,7 +90,7 @@ test('an Unhappy 7 hold (update arrived before the mapping) is applied from the 
   const harness = held(t, { scenario: 'Unhappy 7', events: [['2026-10-13 09:00:00:000', { lead_id: LEAD_ID, status: 'Prospect Lost' }]] });
   const results = await inboundReplayScheduler.runInboundReplaySweep(harness.db.app);
   assert.equal(results.recovered, 1);
-  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified' });
+  assert.deepEqual(harness.oemWrites[0].fields, { Lead_Status: 'Not Qualified', Enquiry_Outcome: 'Lost' });
 });
 
 test('a stored status that changes nothing (Fusion Open for a progressed lead) still closes the hold', async (t) => {
