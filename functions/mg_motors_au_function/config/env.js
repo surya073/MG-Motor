@@ -607,6 +607,15 @@ function isAutoPlayNewLeadsOnly() {
 }
 
 /**
+ * INDIQATOR_NEW_LEADS_ONLY (default on): same rule for Indiqator dealers: only
+ * leads created at MG after the dealer was connected are created in Indiqator.
+ * false | off | no | 0 pushes all.
+ */
+function isIndiqatorNewLeadsOnly() {
+  return !['false', 'off', 'no', '0'].includes(String(process.env.INDIQATOR_NEW_LEADS_ONLY || '').trim().toLowerCase());
+}
+
+/**
  * DEALER_STUDIO_ACTIVITY_FOLLOWUP (default off): a Dealer Studio dealer's activities
  * (calls, SMS, emails, notes) move a lead MG still has as Not Contacted to Follow-up 1
  * on the first activity and Follow-up 2 on the second (see
@@ -642,6 +651,7 @@ module.exports = {
   isDealerStudioActivityFollowUpEnabled,
   isFusionSdNewLeadsOnly,
   isAutoPlayNewLeadsOnly,
+  isIndiqatorNewLeadsOnly,
   getZohoConfig,
   getPublicFunctionBaseUrl,
   getOemWatchLifetimeConfig,

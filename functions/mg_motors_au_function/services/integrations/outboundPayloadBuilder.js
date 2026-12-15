@@ -10,6 +10,7 @@
  */
 
 const { applyAutoPlayPayloadRules } = require('./adapters/autoPlayPayload');
+const { applyIndiqatorPayloadRules } = require('./adapters/indiqatorPayload');
 const { applyDealerStudioPayloadRules } = require('./adapters/dealerStudioPayload');
 const leadMappingService = require('./leadMappingService');
 const pathPolicy = require('./pathPolicyService');
@@ -102,6 +103,7 @@ function buildOutboundPayload(leadRow, fieldMappings, statusMappings, { crmType,
   if (crmType === 'FUSION_SD') applyFusionPayloadRules(payload, fieldMappings, operation);
   if (crmType === 'DEALER_STUDIO') return applyDealerStudioPayloadRules(payload, normalizedLead, fieldMappings);
   if (crmType === 'AUTOPLAY') return applyAutoPlayPayloadRules(payload, normalizedLead, fieldMappings);
+  if (crmType === 'INDIQATOR') return applyIndiqatorPayloadRules(payload, normalizedLead, fieldMappings);
   return payload;
 }
 
@@ -122,7 +124,7 @@ function validateIntegrationConfiguration(integration, fieldMappings, statusMapp
   if (!integration?.create_lead_endpoint) missingConfig.push('create_lead_endpoint');
   // Fusion SD and Dealer Studio derive their update path from the create
   // endpoint (the adapters' updatePath), so they never use this field.
-  if (!integration?.update_lead_endpoint && !['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY'].includes(integration?.crm_type)) {
+  if (!integration?.update_lead_endpoint && !['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR'].includes(integration?.crm_type)) {
     missingConfig.push('update_lead_endpoint');
   }
   // AutoPlay: the dealer's AutoPlay dealer and Test Drive campaign ids are sent
@@ -130,6 +132,11 @@ function validateIntegrationConfiguration(integration, fieldMappings, statusMapp
   if (integration?.crm_type === 'AUTOPLAY') {
     if (!/^\d+$/.test(String(integration.autoplay_dealer_id ?? '').trim())) missingConfig.push('autoplay_dealer_id');
     if (!/^\d+$/.test(String(integration.autoplay_campaign_id ?? '').trim())) missingConfig.push('autoplay_campaign_id');
+  }
+  // Indiqator: every lead goes to the dealer's Indiqator department (a UUID).
+  if (integration?.crm_type === 'INDIQATOR' &&
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(integration.indiqator_department_id ?? '').trim())) {
+    missingConfig.push('indiqator_department_id');
   }
 
   const configuredSources = new Set(

@@ -89,6 +89,7 @@ const CRM_TYPE_LABELS = {
   FUSION_SD: "Fusion SD",
   DEALER_STUDIO: "Dealer Studio",
   AUTOPLAY: "AutoPlay",
+  INDIQATOR: "Indiqator",
 };
 
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
@@ -290,6 +291,30 @@ const AUTOPLAY_DEFAULT_STATUS_MAPPINGS = [
 
 const AUTOPLAY_BASE_URL = "https://api.autoplayauto.com";
 
+// Indiqator / LeadDriver (Leads API v1 CreateLeadCommand). Dotted targets become
+// nested objects; customerInformation.contactMethods.<Type> becomes the contact
+// methods list. The request identifier, enquiry source, MG make and the dealer's
+// seller (from its Indiqator department) are added by the backend; Nature of
+// Enquiry decides the enquiry type (Test Drive -> APPOINTMENT). Indiqator owns
+// lead progress and has no update API, so no status is sent. Mirrored in the
+// backend's indiqatorMappings.js.
+const INDIQATOR_DEFAULT_FIELD_MAPPINGS = [
+  { source_field: "first_name", target_field: "customerInformation.firstName", data_type: "string", required: true },
+  { source_field: "last_name", target_field: "customerInformation.lastName", data_type: "string", required: false },
+  { source_field: "email_address", target_field: "customerInformation.contactMethods.Email", data_type: "string", required: true },
+  { source_field: "mobile_number", target_field: "customerInformation.contactMethods.MobilePhone", data_type: "string", required: true },
+  { source_field: "postcode", target_field: "customerInformation.postcode", data_type: "string", required: true },
+  { source_field: "customer_message", target_field: "comments", data_type: "string", required: false },
+  { source_field: "enquiry_model", target_field: "vehicleOfInterest.model", data_type: "string", required: false },
+  { source_field: "enquiry_variant", target_field: "vehicleOfInterest.variant", data_type: "string", required: false },
+  { source_field: "enquiry_powertrain", target_field: "vehicleOfInterest.powerTrainType", data_type: "string", required: false },
+  { source_field: "enquiry_id", target_field: "externalEnquiryId", data_type: "string", required: true },
+  { source_field: "nature_of_enquiry", target_field: "enquiryType", data_type: "string", required: true },
+  { source_field: "lead_status", target_field: "status", data_type: "string", required: true },
+];
+
+const INDIQATOR_BASE_URL = "https://api.public.ramp.indiqator.com.au";
+
 const EMPTY_CONFIG = {
   integration_type: "PORTAL",
   crm_type: "GENERIC_REST",
@@ -311,9 +336,10 @@ const CRM_LABELS_FULL = {
   FUSION_SD: "Fusion SD",
   DEALER_STUDIO: "Dealer Studio",
   AUTOPLAY: "AutoPlay",
+  INDIQATOR: "Indiqator (LeadDriver)",
 };
 
-const OWN_AUTH_TYPES = ["ZOHO_CRM", "FUSION_SD", "DEALER_STUDIO", "AUTOPLAY"];
+const OWN_AUTH_TYPES = ["ZOHO_CRM", "FUSION_SD", "DEALER_STUDIO", "AUTOPLAY", "INDIQATOR"];
 
 export {
   AUTH_TYPES,
@@ -336,6 +362,8 @@ export {
   AUTOPLAY_DEFAULT_FIELD_MAPPINGS,
   AUTOPLAY_DEFAULT_STATUS_MAPPINGS,
   AUTOPLAY_BASE_URL,
+  INDIQATOR_DEFAULT_FIELD_MAPPINGS,
+  INDIQATOR_BASE_URL,
   EMPTY_CONFIG,
   CRM_LABELS_FULL,
   OWN_AUTH_TYPES,

@@ -161,7 +161,7 @@ function ConnectionSummary({ config, hasStoredCredential, hasWebhookSigningSecre
               </SumRow>
             </>
           )}
-          {type === "AUTOPLAY" && (
+          {(type === "AUTOPLAY" || type === "INDIQATOR") && (
             <SumRow label="Client ID / Client Secret">
               <Encrypted saved={hasStoredCredential} />
             </SumRow>
@@ -197,6 +197,14 @@ function ConnectionSummary({ config, hasStoredCredential, hasWebhookSigningSecre
             </SumRow>
             <SumRow label="Test Drive campaign ID">
               <CopyValue text={config.autoplay_campaign_id} />
+            </SumRow>
+          </SumSection>
+        )}
+
+        {type === "INDIQATOR" && (
+          <SumSection icon={Store} title="Indiqator account">
+            <SumRow label="Department ID">
+              <CopyValue text={config.indiqator_department_id} />
             </SumRow>
           </SumSection>
         )}

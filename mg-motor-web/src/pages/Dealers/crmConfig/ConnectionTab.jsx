@@ -5,6 +5,7 @@ import {
   AUTH_TYPES,
   AUTOPLAY_BASE_URL,
   HTTP_METHODS,
+  INDIQATOR_BASE_URL,
   MASKED_CREDENTIAL_PLACEHOLDER,
 } from "./constants";
 
@@ -35,6 +36,7 @@ export function ConnectionTab({ crm }) {
     hasStoredCredential,
     hasWebhookSigningSecret,
     isAutoPlay,
+    isIndiqator,
     isConnectionDirty,
     isDealerStudio,
     isExternalCrm,
@@ -107,6 +109,7 @@ export function ConnectionTab({ crm }) {
                 { value: "FUSION_SD", label: "Fusion SD" },
                 { value: "DEALER_STUDIO", label: "Dealer Studio" },
                 { value: "AUTOPLAY", label: "AutoPlay" },
+                { value: "INDIQATOR", label: "Indiqator (LeadDriver)" },
               ]}
             />
           </div>
@@ -125,20 +128,22 @@ export function ConnectionTab({ crm }) {
             <input
               value={config.base_url}
               onChange={(e) => handleConfigChange("base_url", e.target.value)}
-              placeholder={isFusionSd ? "https://qa.fusionamspro.com/api/leadapi" : isAutoPlay ? AUTOPLAY_BASE_URL : "https://dealer-crm.example.com"}
+              placeholder={isFusionSd ? "https://qa.fusionamspro.com/api/leadapi" : isAutoPlay ? AUTOPLAY_BASE_URL : isIndiqator ? INDIQATOR_BASE_URL : "https://dealer-crm.example.com"}
             />
             <span className="dealer-crm-config__field-hint">
               {isFusionSd
                 ? "Fusion SD's QA environment base URL shown above — replace with their production URL when Fusion provides one."
                 : isAutoPlay
                 ? "AutoPlay's API base URL (https://api.autoplayauto.com)."
+                : isIndiqator
+                ? "Indiqator's LeadDriver API base URL (https://api.public.ramp.indiqator.com.au)."
                 : isDealerStudio
                 ? "Dealer Studio's API base URL — Dealer Studio support (support@dealerstudio.com.au) provides it with the API key and test dealership."
                 : "The web address of the dealer's CRM's API — they can provide this, or it's shown in their CRM's developer/API settings."}
             </span>
           </div>
 
-          {!isZohoCrm && !isFusionSd && !isDealerStudio && !isAutoPlay && (
+          {!isZohoCrm && !isFusionSd && !isDealerStudio && !isAutoPlay && !isIndiqator && (
             <div className="dealer-crm-config__field-row">
               <label>Authentication method</label>
               <Dropdown
@@ -241,7 +246,7 @@ export function ConnectionTab({ crm }) {
                 </>
               )}
             </>
-          ) : isAutoPlay ? (
+          ) : (isAutoPlay || isIndiqator) ? (
             showMaskedCredentials ? (
               <>
                 <div className="dealer-crm-config__credentials-grid">
@@ -276,7 +281,7 @@ export function ConnectionTab({ crm }) {
                       type="password"
                       value={autoplayClientId}
                       onChange={(e) => setAutoplayClientId(e.target.value)}
-                      placeholder="Enter AutoPlay Client ID"
+                      placeholder={isIndiqator ? "Enter Indiqator Client ID" : "Enter AutoPlay Client ID"}
                       autoComplete="new-password"
                     />
                   </div>
@@ -286,13 +291,13 @@ export function ConnectionTab({ crm }) {
                       type="password"
                       value={autoplayClientSecret}
                       onChange={(e) => setAutoplayClientSecret(e.target.value)}
-                      placeholder="Enter AutoPlay Client Secret"
+                      placeholder={isIndiqator ? "Enter Indiqator Client Secret" : "Enter AutoPlay Client Secret"}
                       autoComplete="new-password"
                     />
                   </div>
                 </div>
                 <span className="dealer-crm-config__field-hint">
-                  The OAuth client credentials AutoPlay issued for MG. They are encrypted when saved.
+                  The OAuth client credentials {isIndiqator ? "Indiqator" : "AutoPlay"} issued for MG. They are encrypted when saved.
                 </span>
                 {hasStoredCredential && (
                   <button
@@ -511,6 +516,27 @@ export function ConnectionTab({ crm }) {
                 AutoPlay's numeric ids for this dealer, sent with every lead. Dealer ID and the Test Drive
                 campaign are required. Only Test Drive enquiries are sent to AutoPlay for now.
               </span>
+            </>
+          )}
+
+          {isIndiqator && (
+            <>
+              <div className="dealer-crm-config__section-title">Indiqator account</div>
+              <div className="dealer-crm-config__field-row">
+                <label>Department ID</label>
+                <input
+                  value={config.indiqator_department_id || ""}
+                  onChange={(e) => handleConfigChange("indiqator_department_id", e.target.value.trim())}
+                  placeholder="e.g. 06ec3388-4d3a-482d-9239-c1c138e959ab"
+                  autoComplete="off"
+                  disabled={isViewUser}
+                  title={viewOnlyTitle}
+                />
+                <span className="dealer-crm-config__field-hint">
+                  The department Indiqator gave for this dealer. Every lead is created there; "Connect Dealer CRM"
+                  checks it with Indiqator without sending a lead. Indiqator has no update API, so only new leads are sent.
+                </span>
+              </div>
             </>
           )}
 

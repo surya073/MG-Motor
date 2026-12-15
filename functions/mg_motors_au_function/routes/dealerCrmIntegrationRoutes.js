@@ -11,6 +11,7 @@ const { findTargetFieldProblem, missingDeliveryMappingFields } = require('../ser
 const { assertSafeUrl } = require('../services/integrations/adapters/genericRestAdapter');
 const fusionSdOAuthHelper = require('../services/integrations/adapters/fusionSdOAuthHelper');
 const autoPlayAdapter = require('../services/integrations/adapters/autoPlayAdapter');
+const indiqatorAdapter = require('../services/integrations/adapters/indiqatorAdapter');
 const { describeWebhook } = require('../services/integrations/webhookInfoService');
 const zohoCrmOAuthHelper = require('../services/integrations/adapters/zohoCrmOAuthHelper');
 const { assertZohoEndpoint } = require('../services/integrations/adapters/zohoEndpointPolicy');
@@ -55,12 +56,12 @@ function safeConfig(integration) {
     create_lead_endpoint, update_lead_endpoint, http_method, update_http_method,
      oauth_accounts_domain, webhook_enabled, webhook_id_field, outbound_enabled, inbound_enabled, push_enabled, push_from_at,
     dealership_slug, dealership_location_id, status, last_tested_at, last_sync_at,
-    autoplay_dealer_id, autoplay_yard_id, autoplay_source_id, autoplay_campaign_id } = integration;
+    autoplay_dealer_id, autoplay_yard_id, autoplay_source_id, autoplay_campaign_id, indiqator_department_id } = integration;
   return { ROWID, dealer_code, integration_type, crm_type, crm_name, base_url, auth_type,
     create_lead_endpoint, update_lead_endpoint, http_method, update_http_method,
     oauth_accounts_domain, webhook_enabled, webhook_id_field, outbound_enabled, inbound_enabled, push_enabled, push_from_at,
     dealership_slug, dealership_location_id, status, last_tested_at, last_sync_at,
-    autoplay_dealer_id, autoplay_yard_id, autoplay_source_id, autoplay_campaign_id };
+    autoplay_dealer_id, autoplay_yard_id, autoplay_source_id, autoplay_campaign_id, indiqator_department_id };
 }
 
 const { registerDealerWatchChannel } = require('../services/zohoWebhookService');
@@ -121,6 +122,12 @@ router.get('/:dealerCode/integration', requireAdminOrViewRole, async (req, res) 
       const [hasClientId, hasClientSecret] = await Promise.all([
         integrationAuthService.hasCredential(catalystApp, integration.ROWID, 'AUTOPLAY_CLIENT_ID'),
         integrationAuthService.hasCredential(catalystApp, integration.ROWID, 'AUTOPLAY_CLIENT_SECRET'),
+      ]);
+      hasCredential = hasClientId && hasClientSecret;
+    } else if (integration.crm_type === 'INDIQATOR') {
+      const [hasClientId, hasClientSecret] = await Promise.all([
+        integrationAuthService.hasCredential(catalystApp, integration.ROWID, 'INDIQATOR_CLIENT_ID'),
+        integrationAuthService.hasCredential(catalystApp, integration.ROWID, 'INDIQATOR_CLIENT_SECRET'),
       ]);
       hasCredential = hasClientId && hasClientSecret;
     } else {
@@ -199,6 +206,7 @@ router.delete('/:dealerCode/integration', requireAdminRole, async (req, res) => 
     fusionSdOAuthHelper.invalidateToken(integration.ROWID);
     zohoCrmOAuthHelper.invalidateToken(integration.ROWID);
     autoPlayAdapter.invalidateToken(integration.ROWID);
+    indiqatorAdapter.invalidateToken(integration.ROWID);
     dealerListCache.clear();
     res.json({ ok: true, ...result });
   } catch (err) {
@@ -254,6 +262,8 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
     const isDealerStudio = body.crm_type === 'DEALER_STUDIO';
     const isAutoPlay = body.crm_type === 'AUTOPLAY';
     if (isAutoPlay && !body.base_url) body.base_url = autoPlayAdapter.DEFAULT_BASE_URL;
+    const isIndiqator = body.crm_type === 'INDIQATOR';
+    if (isIndiqator && !body.base_url) body.base_url = indiqatorAdapter.DEFAULT_BASE_URL;
     if (isZohoCrm && body.integration_type === 'EXTERNAL_CRM' && !body.oauth_accounts_domain) {
       return res.status(400).json({ error: 'INVALID_CRM_CONFIGURATION' });
     }
@@ -315,8 +325,8 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
       // Zoho and Fusion SD both authenticate via their own crm_type-specific
       // OAuth flow (see genericRestAdapter.js / fusionSdAdapter.js), not the
       // generic single-credential auth_type system every other CRM uses.
-      auth_type: (isZohoCrm || isFusionSd || isAutoPlay) ? null : isDealerStudio ? 'BEARER_TOKEN' : (body.auth_type || null), // Dealer Studio: Bearer API key; AutoPlay: OAuth client credentials
-      create_lead_endpoint: body.create_lead_endpoint || ((isDealerStudio || isAutoPlay) ? '/api/v1/leads' : null),
+      auth_type: (isZohoCrm || isFusionSd || isAutoPlay || isIndiqator) ? null : isDealerStudio ? 'BEARER_TOKEN' : (body.auth_type || null), // Dealer Studio: Bearer API key; AutoPlay, Indiqator: OAuth client credentials
+      create_lead_endpoint: body.create_lead_endpoint || ((isDealerStudio || isAutoPlay) ? '/api/v1/leads' : isIndiqator ? indiqatorAdapter.DEFAULT_CREATE_PATH : null),
       update_lead_endpoint: body.update_lead_endpoint || null,
       http_method: body.http_method || 'POST',
       update_http_method: body.update_http_method || 'PUT',
@@ -374,6 +384,18 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
         if (value || (integration && field in integration)) fields[field] = value || null;
       }
     }
+    // Indiqator only: the dealer's Indiqator Department ID (a UUID Indiqator gives
+    // per dealer), which decides where every lead is created. Needs an
+    // indiqator_department_id text column on dealer_integrations (Catalyst
+    // Console); written only when supplied or when the column already exists.
+    if (isIndiqator) {
+      const raw = body.indiqator_department_id;
+      const value = raw === undefined || raw === null ? '' : String(raw).trim().toLowerCase();
+      if (value && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)) {
+        return res.status(400).json({ error: 'INVALID_CRM_CONFIGURATION', field: 'indiqator_department_id', message: 'Indiqator department ID must be a UUID (e.g. 06ec3388-4d3a-482d-9239-c1c138e959ab).' });
+      }
+      if (value || (integration && 'indiqator_department_id' in integration)) fields.indiqator_department_id = value || null;
+    }
     if (integration) {
       await table.updateRow({ ROWID: integration.ROWID, ...fields });
     } else {
@@ -419,6 +441,15 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
             integrationAuthService.saveCredential(catalystApp, integration.ROWID, credType, String(body[bodyKey]).trim())
           )
       );
+    } else if (isIndiqator) {
+      // Blank leaves the stored value alone, like the other CRMs' keys.
+      await Promise.all(
+        [['indiqator_client_id', 'INDIQATOR_CLIENT_ID'], ['indiqator_client_secret', 'INDIQATOR_CLIENT_SECRET']]
+          .filter(([bodyKey]) => String(body[bodyKey] || '').trim())
+          .map(([bodyKey, credType]) =>
+            integrationAuthService.saveCredential(catalystApp, integration.ROWID, credType, String(body[bodyKey]).trim())
+          )
+      );
     } else if (body.credential && fields.auth_type) {
       const credType = integrationAuthService.AUTH_TYPE_TO_CREDENTIAL_TYPE[fields.auth_type];
       if (credType) {
@@ -438,6 +469,7 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
     fusionSdOAuthHelper.invalidateToken(integration.ROWID);
     zohoCrmOAuthHelper.invalidateToken(integration.ROWID);
     autoPlayAdapter.invalidateToken(integration.ROWID);
+    indiqatorAdapter.invalidateToken(integration.ROWID);
     res.json({ integration: safeConfig({ ...integration, ...fields }) });
   } catch (err) {
     logger.error('dealerCrmIntegrationRoutes', `PUT integration failed for ${dealerCode}`, err);
@@ -584,7 +616,7 @@ router.put('/:dealerCode/integration/mappings', requireAdminRole, async (req, re
     // (fusionSdAdapter.nestDottedKeys); other CRM types send them as flat keys.
     const targetProblem = findTargetFieldProblem(
       validFieldMappings.map((mapping) => mapping.target_field),
-      { nested: ['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY'].includes(integration.crm_type) }
+      { nested: ['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR'].includes(integration.crm_type) }
     );
     if (targetProblem) {
       return res.status(400).json({ error: 'FIELD_MAPPING_INVALID', ...targetProblem });
@@ -667,9 +699,9 @@ router.put('/:dealerCode/integration/mappings', requireAdminRole, async (req, re
         outbound_only: outboundOnly,
       });
     }
-    // AutoPlay owns lead progress and sends no status back yet (return updates
-    // come later), so it may have no status rows.
-    if (validStatusMappings.length === 0 && integration.crm_type !== 'AUTOPLAY') {
+    // AutoPlay and Indiqator own lead progress and send no status back yet (return
+    // updates come later), so they may have no status rows.
+    if (validStatusMappings.length === 0 && !['AUTOPLAY', 'INDIQATOR'].includes(integration.crm_type)) {
       return res.status(400).json({ error: 'STATUS_MAPPING_INVALID' });
     }
     const fieldTable = catalystApp.datastore().table('integration_field_mappings');

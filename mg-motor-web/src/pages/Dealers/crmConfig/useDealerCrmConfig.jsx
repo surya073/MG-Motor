@@ -16,6 +16,8 @@ import {
   AUTOPLAY_BASE_URL,
   AUTOPLAY_DEFAULT_FIELD_MAPPINGS,
   AUTOPLAY_DEFAULT_STATUS_MAPPINGS,
+  INDIQATOR_BASE_URL,
+  INDIQATOR_DEFAULT_FIELD_MAPPINGS,
   CONNECTED_STATUSES,
   DEALER_STUDIO_DEFAULT_FIELD_MAPPINGS,
   DEALER_STUDIO_DEFAULT_STATUS_MAPPINGS,
@@ -403,6 +405,18 @@ export function useDealerCrmConfig() {
           update_http_method: "PATCH",
         };
       }
+      if (key === "crm_type" && value === "INDIQATOR") {
+        // Indiqator: OAuth client credentials, POST /api/leads. It has no update
+        // API, so the update path is never used.
+        return {
+          ...prev,
+          crm_type: value,
+          base_url: prev.base_url || INDIQATOR_BASE_URL,
+          create_lead_endpoint: "/api/leads",
+          update_lead_endpoint: "",
+          http_method: "POST",
+        };
+      }
       if (key === "crm_type" && value === "DEALER_STUDIO") {
         // Dealer Studio: Bearer API key, POST /api/v1/leads, PUT /api/v1/leads/{id}.
         return {
@@ -502,6 +516,12 @@ export function useDealerCrmConfig() {
   const applyAutoPlayDefaultFieldMap = () => {
     setSaveSuccess(false);
     setFieldMappings(AUTOPLAY_DEFAULT_FIELD_MAPPINGS.map((mapping) => ({ ...mapping })));
+    setEditingFieldRows(new Set());
+  };
+
+  const applyIndiqatorDefaultFieldMap = () => {
+    setSaveSuccess(false);
+    setFieldMappings(INDIQATOR_DEFAULT_FIELD_MAPPINGS.map((mapping) => ({ ...mapping })));
     setEditingFieldRows(new Set());
   };
 
@@ -618,6 +638,9 @@ export function useDealerCrmConfig() {
         webhook_signing_secret: fusionSigningSecret.trim() || undefined,
         autoplay_client_id: autoplayClientId.trim() || undefined,
         autoplay_client_secret: autoplayClientSecret.trim() || undefined,
+        // Indiqator uses the same Client ID / Client Secret inputs as AutoPlay.
+        indiqator_client_id: config.crm_type === "INDIQATOR" ? autoplayClientId.trim() || undefined : undefined,
+        indiqator_client_secret: config.crm_type === "INDIQATOR" ? autoplayClientSecret.trim() || undefined : undefined,
       });
 
       showAlert("success", `Saved connection settings for ${selectedDealer.dealer_name}.`, {
@@ -641,6 +664,7 @@ export function useDealerCrmConfig() {
         autoplay_yard_id: "AutoPlay yard ID",
         autoplay_source_id: "AutoPlay source ID",
         autoplay_campaign_id: "AutoPlay Test Drive campaign ID",
+        indiqator_department_id: "Indiqator department ID",
       };
       const message = fieldLabels[response?.field] && response?.message
         ? `${fieldLabels[response.field]}: ${response.message}`
@@ -852,6 +876,7 @@ export function useDealerCrmConfig() {
   const isFusionSd = config.crm_type === "FUSION_SD";
   const isDealerStudio = config.crm_type === "DEALER_STUDIO";
   const isAutoPlay = config.crm_type === "AUTOPLAY";
+  const isIndiqator = config.crm_type === "INDIQATOR";
   // Saved + connected + nothing changed: show the read-only summary.
   const showConnectionSummary =
     config.integration_type === "EXTERNAL_CRM" &&
@@ -941,6 +966,7 @@ export function useDealerCrmConfig() {
     addStatusMapping,
     applyAutoPlayDefaultFieldMap,
     applyAutoPlayDefaultStatusMap,
+    applyIndiqatorDefaultFieldMap,
     applyDealerStudioDefaultFieldMap,
     applyDealerStudioDefaultStatusMap,
     applyFusionDefaultFieldMap,
@@ -984,6 +1010,7 @@ export function useDealerCrmConfig() {
     hasStoredCredential,
     hasWebhookSigningSecret,
     isAutoPlay,
+    isIndiqator,
     isConnectionDirty,
     isConnectionVerified,
     isDealerStudio,

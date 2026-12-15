@@ -4,6 +4,7 @@ const genericRestAdapter = require('./adapters/genericRestAdapter');
 const fusionSdAdapter = require('./adapters/fusionSdAdapter');
 const dealerStudioAdapter = require('./adapters/dealerStudioAdapter');
 const autoPlayAdapter = require('./adapters/autoPlayAdapter');
+const indiqatorAdapter = require('./adapters/indiqatorAdapter');
 
 /**
  * crmAdapterFactory.js
@@ -28,6 +29,7 @@ const ADAPTERS = {
   FUSION_SD: fusionSdAdapter,
   DEALER_STUDIO: dealerStudioAdapter,
   AUTOPLAY: autoPlayAdapter,
+  INDIQATOR: indiqatorAdapter,
 };
 
 function getAdapter(crmType) {

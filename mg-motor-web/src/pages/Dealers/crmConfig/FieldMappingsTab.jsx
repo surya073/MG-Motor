@@ -13,12 +13,14 @@ export function FieldMappingsTab({ crm }) {
   const {
     addFieldMapping,
     applyAutoPlayDefaultFieldMap,
+    applyIndiqatorDefaultFieldMap,
     applyDealerStudioDefaultFieldMap,
     applyFusionDefaultFieldMap,
     fieldMappings,
     handleFieldMappingChange,
     handleSaveMappings,
     isAutoPlay,
+    isIndiqator,
     isDealerStudio,
     isFieldRowSaved,
     isFusionSd,
@@ -66,6 +68,18 @@ export function FieldMappingsTab({ crm }) {
             >
               <ShieldCheck size={14} />
               Load AutoPlay default map
+            </button>
+          )}
+          {isIndiqator && (
+            <button
+              type="button"
+              className="dealer-crm-config__button--outline"
+              onClick={applyIndiqatorDefaultFieldMap}
+              disabled={saving || isViewUser}
+              title={viewOnlyTitle}
+            >
+              <ShieldCheck size={14} />
+              Load Indiqator default map
             </button>
           )}
           {isFusionSd && (

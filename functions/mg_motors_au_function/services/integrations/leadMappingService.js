@@ -112,6 +112,15 @@ function missingDeliveryMappingFields(sourceFields, crmType) {
     if (covered.has('enquiry_model')) covered.add('vehicle_model');
     ['lead_source', 'dealer_code', 'lead_status'].forEach((field) => covered.add(field));
   }
+  if (crmType === 'INDIQATOR') {
+    // Indiqator takes the name as customerInformation.firstName / lastName and
+    // the model as vehicleOfInterest.model. Its enquirySource is fixed, the seller
+    // comes from the dealer's department, consent goes to additionalInformation
+    // from the lead itself, and Indiqator owns lead progress (no status is sent).
+    if (covered.has('first_name') || covered.has('last_name')) covered.add('customer_name');
+    if (covered.has('enquiry_model')) covered.add('vehicle_model');
+    ['lead_source', 'dealer_code', 'lead_status', 'accept_privacy_policy'].forEach((field) => covered.add(field));
+  }
   if (crmType === 'FUSION_SD') {
     sourceFields.forEach((field) => {
       if (DERIVED_SOURCE_FIELDS[field]) covered.add(DERIVED_SOURCE_FIELDS[field]);
