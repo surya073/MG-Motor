@@ -9,7 +9,7 @@ import {
   Plug,
   Store,
 } from "lucide-react";
-import { AUTH_TYPES, CRM_LABELS_FULL, OWN_AUTH_TYPES } from "./constants";
+import { AUTH_TYPES, CRM_LABELS_FULL, OWN_AUTH_TYPES, STAR_AUTO_UPDATE_PATH } from "./constants";
 
 /**
  * ConnectionSummary.jsx
@@ -214,7 +214,7 @@ function ConnectionSummary({ config, hasStoredCredential, hasWebhookSigningSecre
             <Endpoint method={config.http_method} path={config.create_lead_endpoint} />
           </SumRow>
           <SumRow label="Update lead" stack>
-            <Endpoint method={config.update_http_method} path={config.update_lead_endpoint} />
+            <Endpoint method={config.update_http_method} path={config.crm_type === "STAR_AUTO" ? STAR_AUTO_UPDATE_PATH : config.update_lead_endpoint} />
           </SumRow>
           <SumRow label="Updates from dealer CRM">
             {config.webhook_enabled ? (

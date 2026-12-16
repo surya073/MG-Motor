@@ -332,7 +332,7 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
       // generic single-credential auth_type system every other CRM uses.
       auth_type: (isZohoCrm || isFusionSd || isAutoPlay || isIndiqator) ? null : isDealerStudio ? 'BEARER_TOKEN' : isStarAuto ? 'API_KEY' : (body.auth_type || null), // Dealer Studio: Bearer API key; AutoPlay, Indiqator: OAuth client credentials
       create_lead_endpoint: body.create_lead_endpoint || ((isDealerStudio || isAutoPlay) ? '/api/v1/leads' : isIndiqator ? indiqatorAdapter.DEFAULT_CREATE_PATH : isStarAuto ? starAutoAdapter.DEFAULT_CREATE_PATH : null),
-      update_lead_endpoint: body.update_lead_endpoint || null,
+      update_lead_endpoint: isStarAuto ? starAutoAdapter.DEFAULT_UPDATE_PATH : (body.update_lead_endpoint || null), // Star Auto: reference only, the adapter builds it
       http_method: body.http_method || 'POST',
       update_http_method: body.update_http_method || 'PUT',
       oauth_accounts_domain: isZohoCrm ? (body.oauth_accounts_domain || null) : null,

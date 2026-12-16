@@ -340,3 +340,17 @@ test('the Dealer CRM page Star Auto default maps mirror the backend presets', ()
     .map(([, mg, dealer]) => ({ dealer_status: dealer, mg_status: mg }));
   assert.deepEqual(uiStatus, INBOUND_STATUS_PRESET.map(({ dealer_status, mg_status }) => ({ dealer_status, mg_status })));
 });
+
+test('the Dealer CRM page shows the same Star Auto create and update paths as the backend', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const { DEFAULT_CREATE_PATH, DEFAULT_UPDATE_PATH, _test } = require('../services/integrations/adapters/starAutoAdapter');
+  const ui = fs.readFileSync(path.join(__dirname, '../../../mg-motor-web/src/pages/Dealers/crmConfig/constants.js'), 'utf8');
+  assert.equal(ui.match(/const STAR_AUTO_CREATE_PATH = "([^"]+)"/)[1], DEFAULT_CREATE_PATH);
+  assert.equal(ui.match(/const STAR_AUTO_UPDATE_PATH = "([^"]+)"/)[1], DEFAULT_UPDATE_PATH);
+  // The adapter's real update URL is the same path with both placeholders filled in.
+  assert.equal(
+    _test.leadPath({ dealer_code: '654323' }, '44707000061114729'),
+    DEFAULT_UPDATE_PATH.replace('{dealerCode}', '654323').replace('{mgLeadId}', '44707000061114729'),
+  );
+});

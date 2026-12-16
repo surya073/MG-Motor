@@ -7,6 +7,7 @@ import {
   HTTP_METHODS,
   INDIQATOR_BASE_URL,
   STAR_AUTO_CREATE_PATH,
+  STAR_AUTO_UPDATE_PATH,
   STAR_AUTO_STAGING_BASE_URL,
   MASKED_CREDENTIAL_PLACEHOLDER,
 } from "./constants";
@@ -566,9 +567,11 @@ export function ConnectionTab({ crm }) {
             <div>
               <label>Update Lead URL path</label>
               <input
-                value={config.update_lead_endpoint}
+                value={isStarAuto ? STAR_AUTO_UPDATE_PATH : config.update_lead_endpoint}
                 onChange={(e) => handleConfigChange("update_lead_endpoint", e.target.value)}
                 placeholder={isZohoCrm ? "/crm/v8/Leads/{externalLeadId}" : "/api/leads/{externalLeadId}"}
+                readOnly={isStarAuto}
+                title={isStarAuto ? "Star Auto updates a lead by MG's Enquiry ID: PATCH on the create path plus /{mgLeadId}. Set automatically." : undefined}
               />
             </div>
             <div>

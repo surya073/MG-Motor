@@ -55,6 +55,8 @@ const { MG_LEAD_ID_PATTERN } = require('./starAutoPayload');
 const DEFAULT_BASE_URL = 'https://portal.starauto.com.au';
 const STAGING_BASE_URL = 'https://mgcheckin-staging.contact-feraler.workers.dev';
 const DEFAULT_CREATE_PATH = '/api/v1/partners/mg-motor/dealers/{dealerCode}/leads';
+// Shown and stored for reference only: updates always go to the create path + /{mgLeadId}.
+const DEFAULT_UPDATE_PATH = `${DEFAULT_CREATE_PATH}/{mgLeadId}`;
 const DEALER_CODE_PLACEHOLDER = '{dealerCode}';
 const API_KEY_CREDENTIAL = 'API_KEY';
 const MAX_BODY_BYTES = 128 * 1024;
@@ -310,5 +312,6 @@ module.exports = {
   DEFAULT_BASE_URL,
   STAGING_BASE_URL,
   DEFAULT_CREATE_PATH,
+  DEFAULT_UPDATE_PATH,
   _test: { classifyStarAutoError, extractExternalLeadId, errorDetail, leadsPath, leadPath, signBody, assertCreatable },
 };

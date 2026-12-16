@@ -20,6 +20,7 @@ import {
   INDIQATOR_DEFAULT_FIELD_MAPPINGS,
   STAR_AUTO_BASE_URL,
   STAR_AUTO_CREATE_PATH,
+  STAR_AUTO_UPDATE_PATH,
   STAR_AUTO_DEFAULT_FIELD_MAPPINGS,
   STAR_AUTO_DEFAULT_STATUS_MAPPINGS,
   CONNECTED_STATUSES,
@@ -418,7 +419,7 @@ export function useDealerCrmConfig() {
           auth_type: "API_KEY",
           base_url: prev.base_url || STAR_AUTO_BASE_URL,
           create_lead_endpoint: STAR_AUTO_CREATE_PATH,
-          update_lead_endpoint: "",
+          update_lead_endpoint: STAR_AUTO_UPDATE_PATH,
           http_method: "POST",
           update_http_method: "PATCH",
         };

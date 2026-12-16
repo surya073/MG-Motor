@@ -362,6 +362,8 @@ const STAR_AUTO_DEFAULT_STATUS_MAPPINGS = [
 const STAR_AUTO_BASE_URL = "https://portal.starauto.com.au";
 const STAR_AUTO_STAGING_BASE_URL = "https://mgcheckin-staging.contact-feraler.workers.dev";
 const STAR_AUTO_CREATE_PATH = "/api/v1/partners/mg-motor/dealers/{dealerCode}/leads";
+// Star Auto keys updates by MG's Enquiry ID; the backend builds this from the create path.
+const STAR_AUTO_UPDATE_PATH = "/api/v1/partners/mg-motor/dealers/{dealerCode}/leads/{mgLeadId}";
 
 const EMPTY_CONFIG = {
   integration_type: "PORTAL",
@@ -418,6 +420,7 @@ export {
   STAR_AUTO_BASE_URL,
   STAR_AUTO_STAGING_BASE_URL,
   STAR_AUTO_CREATE_PATH,
+  STAR_AUTO_UPDATE_PATH,
   EMPTY_CONFIG,
   CRM_LABELS_FULL,
   OWN_AUTH_TYPES,
