@@ -436,8 +436,13 @@ async function verifyWebhook(catalystApp, integration, rawBody, headers) {
   // Preferred: HMAC signature in X-Signature / X-Webhook-Signature header.
   const signatureHeader = headers['x-webhook-signature'] || headers['x-signature'];
   if (signatureHeader) {
-    const provided = signatureHeader.replace(/^sha256=/, '');
-    const valid = secrets.some((secret) => timingSafeEqual(computeHmac(secret, rawBody), provided));
+    // Hex (our original form) or Base64 (what the Star Auto and AutoPlay guides
+    // ask for: "Base64 HMAC-SHA256 of the raw request body").
+    const provided = signatureHeader.trim().replace(/^sha256=/, '');
+    const valid = secrets.some((secret) => {
+      const hex = computeHmac(secret, rawBody);
+      return timingSafeEqual(hex, provided) || timingSafeEqualBase64(Buffer.from(hex, 'hex').toString('base64'), provided);
+    });
     return valid ? { ok: true } : { ok: false, reason: 'INVALID_SIGNATURE' };
   }
 

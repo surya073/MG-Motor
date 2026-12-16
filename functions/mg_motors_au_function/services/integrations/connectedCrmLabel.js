@@ -7,6 +7,7 @@ const CONNECTED_CRM_LABELS = Object.freeze({
   DEALER_STUDIO: 'Dealer Studio',
   AUTOPLAY: 'AutoPlay',
   INDIQATOR: 'Indiqator',
+  STAR_AUTO: 'Star Auto',
   ZOHO_CRM: 'Zoho CRM',
 });
 

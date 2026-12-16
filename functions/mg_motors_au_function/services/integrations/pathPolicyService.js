@@ -226,9 +226,11 @@ const FUSION_MG_ONLY_STATUSES = new Set(['pma unassigned']);
  * Studio owns the enquiry status (no lead_state on create; it comes back
  * through the webhook), so for it every MG status is MG-only. AutoPlay owns lead
  * progress the same way, and so does Indiqator (it has no update API at all).
+ * Star Auto owns progress too: MG's own status goes on create only, as
+ * enquiryStatus (starAutoPayload.js), never through the status map.
  */
 function isMgOnlyStatusFor(value, crmType) {
-  return crmType === 'DEALER_STUDIO' || crmType === 'AUTOPLAY' || crmType === 'INDIQATOR' || isOemOnlyStatus(value) || (crmType === 'FUSION_SD' && FUSION_MG_ONLY_STATUSES.has(normalizeStatus(value)));
+  return crmType === 'DEALER_STUDIO' || crmType === 'AUTOPLAY' || crmType === 'INDIQATOR' || crmType === 'STAR_AUTO' || isOemOnlyStatus(value) || (crmType === 'FUSION_SD' && FUSION_MG_ONLY_STATUSES.has(normalizeStatus(value)));
 }
 
 function getMgLeadStatusSet() {

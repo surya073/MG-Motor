@@ -11,6 +11,7 @@
 
 const { applyAutoPlayPayloadRules } = require('./adapters/autoPlayPayload');
 const { applyIndiqatorPayloadRules } = require('./adapters/indiqatorPayload');
+const { applyStarAutoPayloadRules } = require('./adapters/starAutoPayload');
 const { applyDealerStudioPayloadRules } = require('./adapters/dealerStudioPayload');
 const leadMappingService = require('./leadMappingService');
 const pathPolicy = require('./pathPolicyService');
@@ -104,6 +105,7 @@ function buildOutboundPayload(leadRow, fieldMappings, statusMappings, { crmType,
   if (crmType === 'DEALER_STUDIO') return applyDealerStudioPayloadRules(payload, normalizedLead, fieldMappings);
   if (crmType === 'AUTOPLAY') return applyAutoPlayPayloadRules(payload, normalizedLead, fieldMappings);
   if (crmType === 'INDIQATOR') return applyIndiqatorPayloadRules(payload, normalizedLead, fieldMappings);
+  if (crmType === 'STAR_AUTO') return applyStarAutoPayloadRules(payload, normalizedLead, fieldMappings);
   return payload;
 }
 
@@ -124,7 +126,7 @@ function validateIntegrationConfiguration(integration, fieldMappings, statusMapp
   if (!integration?.create_lead_endpoint) missingConfig.push('create_lead_endpoint');
   // Fusion SD and Dealer Studio derive their update path from the create
   // endpoint (the adapters' updatePath), so they never use this field.
-  if (!integration?.update_lead_endpoint && !['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR'].includes(integration?.crm_type)) {
+  if (!integration?.update_lead_endpoint && !['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR', 'STAR_AUTO'].includes(integration?.crm_type)) {
     missingConfig.push('update_lead_endpoint');
   }
   // AutoPlay: the dealer's AutoPlay dealer and Test Drive campaign ids are sent

@@ -861,7 +861,7 @@ async function attemptExternalCrmSync(catalystApp, integration, leadRow, zohoLea
         acknowledgementError.code = 'DEALER_ACK_MISSING_ID';
         // Dealer Studio's create response is not documented yet (its adapter reads
         // the id provisionally), so an unreadable answer is held, not re-created.
-        if (['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR'].includes(integration.crm_type)) {
+        if (['FUSION_SD', 'DEALER_STUDIO', 'AUTOPLAY', 'INDIQATOR', 'STAR_AUTO'].includes(integration.crm_type)) {
           return recordUnresolvedAcknowledgement(catalystApp, integration, leadRow, existingMapping, {
             payload, result, acknowledgementError, requestReference, attemptStartedAt,
           });

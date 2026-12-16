@@ -21,6 +21,8 @@ export function FieldMappingsTab({ crm }) {
     handleSaveMappings,
     isAutoPlay,
     isIndiqator,
+    isStarAuto,
+    applyStarAutoDefaultFieldMap,
     isDealerStudio,
     isFieldRowSaved,
     isFusionSd,
@@ -56,6 +58,18 @@ export function FieldMappingsTab({ crm }) {
             >
               <ShieldCheck size={14} />
               Load Dealer Studio default map
+            </button>
+          )}
+          {isStarAuto && (
+            <button
+              type="button"
+              className="dealer-crm-config__button--outline"
+              onClick={applyStarAutoDefaultFieldMap}
+              disabled={saving || isViewUser}
+              title={viewOnlyTitle}
+            >
+              <ShieldCheck size={14} />
+              Load Star Auto default map
             </button>
           )}
           {isAutoPlay && (

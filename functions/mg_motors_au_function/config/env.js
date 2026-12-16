@@ -616,6 +616,25 @@ function isIndiqatorNewLeadsOnly() {
 }
 
 /**
+ * STAR_AUTO_NEW_LEADS_ONLY (default on): same rule for Star Auto dealers: only
+ * leads created at MG after the dealer was connected are created at Star Auto.
+ * false | off | no | 0 pushes all.
+ */
+function isStarAutoNewLeadsOnly() {
+  return !['false', 'off', 'no', '0'].includes(String(process.env.STAR_AUTO_NEW_LEADS_ONLY || '').trim().toLowerCase());
+}
+
+/**
+ * STAR_AUTO_SIGN_REQUESTS (default on): every Star Auto request with a body
+ * carries X-Signature, Base64 HMAC-SHA256 of the body keyed with the dealer's
+ * Star Auto API key (optional in Star Auto's API, checked when sent).
+ * false | off | no | 0 sends the API key alone.
+ */
+function isStarAutoSigningEnabled() {
+  return !['false', 'off', 'no', '0'].includes(String(process.env.STAR_AUTO_SIGN_REQUESTS || '').trim().toLowerCase());
+}
+
+/**
  * DEALER_STUDIO_ACTIVITY_FOLLOWUP (default off): a Dealer Studio dealer's activities
  * (calls, SMS, emails, notes) move a lead MG still has as Not Contacted to Follow-up 1
  * on the first activity and Follow-up 2 on the second (see
@@ -652,6 +671,8 @@ module.exports = {
   isFusionSdNewLeadsOnly,
   isAutoPlayNewLeadsOnly,
   isIndiqatorNewLeadsOnly,
+  isStarAutoNewLeadsOnly,
+  isStarAutoSigningEnabled,
   getZohoConfig,
   getPublicFunctionBaseUrl,
   getOemWatchLifetimeConfig,

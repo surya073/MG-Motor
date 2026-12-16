@@ -121,6 +121,15 @@ function missingDeliveryMappingFields(sourceFields, crmType) {
     if (covered.has('enquiry_model')) covered.add('vehicle_model');
     ['lead_source', 'dealer_code', 'lead_status', 'accept_privacy_policy'].forEach((field) => covered.add(field));
   }
+  if (crmType === 'STAR_AUTO') {
+    // Star Auto takes the name as firstName / lastName and the model as
+    // enquiryModel. The dealer code is in the URL, the lead source is not sent
+    // (pending MG's answer to Star Auto, 16 Dec 2026), and MG's status goes on
+    // create as enquiryStatus from the lead itself (starAutoPayload.js).
+    if (covered.has('first_name') || covered.has('last_name')) covered.add('customer_name');
+    if (covered.has('enquiry_model')) covered.add('vehicle_model');
+    ['lead_source', 'dealer_code', 'lead_status'].forEach((field) => covered.add(field));
+  }
   if (crmType === 'FUSION_SD') {
     sourceFields.forEach((field) => {
       if (DERIVED_SOURCE_FIELDS[field]) covered.add(DERIVED_SOURCE_FIELDS[field]);

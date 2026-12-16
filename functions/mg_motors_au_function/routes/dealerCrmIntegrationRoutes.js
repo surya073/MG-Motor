@@ -12,6 +12,7 @@ const { assertSafeUrl } = require('../services/integrations/adapters/genericRest
 const fusionSdOAuthHelper = require('../services/integrations/adapters/fusionSdOAuthHelper');
 const autoPlayAdapter = require('../services/integrations/adapters/autoPlayAdapter');
 const indiqatorAdapter = require('../services/integrations/adapters/indiqatorAdapter');
+const starAutoAdapter = require('../services/integrations/adapters/starAutoAdapter');
 const { describeWebhook } = require('../services/integrations/webhookInfoService');
 const zohoCrmOAuthHelper = require('../services/integrations/adapters/zohoCrmOAuthHelper');
 const { assertZohoEndpoint } = require('../services/integrations/adapters/zohoEndpointPolicy');
@@ -264,6 +265,10 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
     if (isAutoPlay && !body.base_url) body.base_url = autoPlayAdapter.DEFAULT_BASE_URL;
     const isIndiqator = body.crm_type === 'INDIQATOR';
     if (isIndiqator && !body.base_url) body.base_url = indiqatorAdapter.DEFAULT_BASE_URL;
+    // Star Auto: the API key in X-API-Key (stored as the API_KEY credential). Its
+    // test environment has its own base URL, set on the test dealer's connection.
+    const isStarAuto = body.crm_type === 'STAR_AUTO';
+    if (isStarAuto && !body.base_url) body.base_url = starAutoAdapter.DEFAULT_BASE_URL;
     if (isZohoCrm && body.integration_type === 'EXTERNAL_CRM' && !body.oauth_accounts_domain) {
       return res.status(400).json({ error: 'INVALID_CRM_CONFIGURATION' });
     }
@@ -325,8 +330,8 @@ router.put('/:dealerCode/integration', requireAdminRole, async (req, res) => {
       // Zoho and Fusion SD both authenticate via their own crm_type-specific
       // OAuth flow (see genericRestAdapter.js / fusionSdAdapter.js), not the
       // generic single-credential auth_type system every other CRM uses.
-      auth_type: (isZohoCrm || isFusionSd || isAutoPlay || isIndiqator) ? null : isDealerStudio ? 'BEARER_TOKEN' : (body.auth_type || null), // Dealer Studio: Bearer API key; AutoPlay, Indiqator: OAuth client credentials
-      create_lead_endpoint: body.create_lead_endpoint || ((isDealerStudio || isAutoPlay) ? '/api/v1/leads' : isIndiqator ? indiqatorAdapter.DEFAULT_CREATE_PATH : null),
+      auth_type: (isZohoCrm || isFusionSd || isAutoPlay || isIndiqator) ? null : isDealerStudio ? 'BEARER_TOKEN' : isStarAuto ? 'API_KEY' : (body.auth_type || null), // Dealer Studio: Bearer API key; AutoPlay, Indiqator: OAuth client credentials
+      create_lead_endpoint: body.create_lead_endpoint || ((isDealerStudio || isAutoPlay) ? '/api/v1/leads' : isIndiqator ? indiqatorAdapter.DEFAULT_CREATE_PATH : isStarAuto ? starAutoAdapter.DEFAULT_CREATE_PATH : null),
       update_lead_endpoint: body.update_lead_endpoint || null,
       http_method: body.http_method || 'POST',
       update_http_method: body.update_http_method || 'PUT',

@@ -90,6 +90,7 @@ const CRM_TYPE_LABELS = {
   DEALER_STUDIO: "Dealer Studio",
   AUTOPLAY: "AutoPlay",
   INDIQATOR: "Indiqator",
+  STAR_AUTO: "Star Auto",
 };
 
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
@@ -315,6 +316,53 @@ const INDIQATOR_DEFAULT_FIELD_MAPPINGS = [
 
 const INDIQATOR_BASE_URL = "https://api.public.ramp.indiqator.com.au";
 
+// Star Auto (Melbourne City MG), MG Motor lead exchange API v1.0. Flat body: the
+// 17 agreed lead fields plus mgLeadId (the MG Enquiry ID, as text). The
+// lead_status / enquiry_outcome rows name Star Auto's webhook fields (status,
+// outcome); MG's own values go on create as enquiryStatus / enquiryOutcome
+// (backend starAutoPayload.js). Mirrored in the backend's starAutoMappings.js.
+const STAR_AUTO_DEFAULT_FIELD_MAPPINGS = [
+  { source_field: "enquiry_id", target_field: "mgLeadId", data_type: "string", required: true },
+  { source_field: "lead_department", target_field: "leadDepartment", data_type: "string", required: false },
+  { source_field: "customer_message", target_field: "message", data_type: "string", required: false },
+  { source_field: "nature_of_enquiry", target_field: "natureOfEnquiry", data_type: "string", required: false },
+  { source_field: "email_address", target_field: "email", data_type: "string", required: true },
+  { source_field: "mobile_number", target_field: "mobile", data_type: "string", required: true },
+  { source_field: "accept_privacy_policy", target_field: "privacyPolicyAccepted", data_type: "boolean", required: true },
+  { source_field: "receive_marketing_updates", target_field: "receiveMarketingUpdates", data_type: "boolean", required: false },
+  { source_field: "first_name", target_field: "firstName", data_type: "string", required: true },
+  { source_field: "last_name", target_field: "lastName", data_type: "string", required: false },
+  { source_field: "postcode", target_field: "postcode", data_type: "string", required: true },
+  { source_field: "enquiry_model", target_field: "enquiryModel", data_type: "string", required: false },
+  { source_field: "enquiry_variant", target_field: "enquiryVariant", data_type: "string", required: false },
+  { source_field: "enquiry_powertrain", target_field: "enquiryPowertrain", data_type: "string", required: false },
+  { source_field: "chat_url", target_field: "chatUrl", data_type: "string", required: false },
+  { source_field: "chat_transcript", target_field: "chatTranscript", data_type: "string", required: false },
+  { source_field: "lead_status", target_field: "status", data_type: "string", required: true },
+  { source_field: "enquiry_outcome", target_field: "outcome", data_type: "string", required: false },
+];
+
+// Star Auto owns lead progress: its status comes back as the MG status (inbound
+// only). FI Digital proposal in data/melbourneCityMgDocs/
+// MG_X_Star_Auto_Field_Status_Mapping.xlsx, awaiting confirmation. Mirrored in the
+// backend's starAutoMappings.js INBOUND_STATUS_PRESET.
+const STAR_AUTO_DEFAULT_STATUS_MAPPINGS = [
+  { source_status: "Not Contacted", target_status: "New", inbound_only: true },
+  { source_status: "Not Contacted", target_status: "Assigned", inbound_only: true },
+  { source_status: "Contacted", target_status: "Contacted", inbound_only: true },
+  { source_status: "Contacted", target_status: "Appointment", inbound_only: true },
+  { source_status: "Contacted", target_status: "Test drive", inbound_only: true },
+  { source_status: "Contacted", target_status: "Quoted", inbound_only: true },
+  { source_status: "Contacted", target_status: "Sold", inbound_only: true },
+  { source_status: "Contacted", target_status: "Delivered", inbound_only: true },
+  { source_status: "Lost Lead", target_status: "Lost", inbound_only: true },
+  { source_status: "Not Qualified", target_status: "Not qualified", inbound_only: true },
+];
+
+const STAR_AUTO_BASE_URL = "https://portal.starauto.com.au";
+const STAR_AUTO_STAGING_BASE_URL = "https://mgcheckin-staging.contact-feraler.workers.dev";
+const STAR_AUTO_CREATE_PATH = "/api/v1/partners/mg-motor/dealers/{dealerCode}/leads";
+
 const EMPTY_CONFIG = {
   integration_type: "PORTAL",
   crm_type: "GENERIC_REST",
@@ -337,6 +385,7 @@ const CRM_LABELS_FULL = {
   DEALER_STUDIO: "Dealer Studio",
   AUTOPLAY: "AutoPlay",
   INDIQATOR: "Indiqator (LeadDriver)",
+  STAR_AUTO: "Star Auto",
 };
 
 const OWN_AUTH_TYPES = ["ZOHO_CRM", "FUSION_SD", "DEALER_STUDIO", "AUTOPLAY", "INDIQATOR"];
@@ -364,6 +413,11 @@ export {
   AUTOPLAY_BASE_URL,
   INDIQATOR_DEFAULT_FIELD_MAPPINGS,
   INDIQATOR_BASE_URL,
+  STAR_AUTO_DEFAULT_FIELD_MAPPINGS,
+  STAR_AUTO_DEFAULT_STATUS_MAPPINGS,
+  STAR_AUTO_BASE_URL,
+  STAR_AUTO_STAGING_BASE_URL,
+  STAR_AUTO_CREATE_PATH,
   EMPTY_CONFIG,
   CRM_LABELS_FULL,
   OWN_AUTH_TYPES,

@@ -21,6 +21,8 @@ export function StatusMappingsTab({ crm }) {
     handleStatusMappingChange,
     handleStatusMappingDirection,
     isAutoPlay,
+    isStarAuto,
+    applyStarAutoDefaultStatusMap,
     isDealerStudio,
     isFusionSd,
     isStatusRowSaved,
@@ -73,6 +75,18 @@ export function StatusMappingsTab({ crm }) {
             </button>
           )}
 
+          {isStarAuto && (
+            <button
+              type="button"
+              className="dealer-crm-config__button--outline"
+              onClick={applyStarAutoDefaultStatusMap}
+              disabled={saving || isViewUser}
+              title={viewOnlyTitle}
+            >
+              <ShieldCheck size={14} />
+              Load Star Auto default map
+            </button>
+          )}
           {isAutoPlay && (
             <button
               type="button"
