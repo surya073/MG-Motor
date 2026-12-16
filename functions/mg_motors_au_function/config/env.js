@@ -167,6 +167,16 @@ function getAutoPlayWebhookSecret() {
   return (process.env.AUTOPLAY_WEBHOOK_SECRET || '').trim();
 }
 
+/**
+ * INDIQATOR_WEBHOOK_SECRET: one token for every Indiqator dealer's return
+ * updates (sent as X-Webhook-Token, or used as the HMAC key of X-Signature),
+ * accepted alongside the dealer's own WEBHOOK_SECRET. Applies to INDIQATOR
+ * integrations only. Unset = only per-dealer secrets.
+ */
+function getIndiqatorWebhookSecret() {
+  return (process.env.INDIQATOR_WEBHOOK_SECRET || '').trim();
+}
+
 function getSharedWebhookConfig() {
   const secret = (process.env.FUSION_WEBHOOK_SECRET || '').trim();
   const dealerCodes = new Set(
@@ -684,6 +694,7 @@ module.exports = {
   getFusionUnsignedWebhookDealerCodes,
   getDealerStudioWebhookSecret,
   getAutoPlayWebhookSecret,
+  getIndiqatorWebhookSecret,
   getOutboundRetryConfig,
   isLeadNamePartsEnabled,
   isFusionInboundV2Enabled,

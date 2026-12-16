@@ -6,7 +6,7 @@ const integrationAuthService = require('./integrationAuthService');
 const {
   signingSecretFingerprint, isUnsignedDealer, UNSIGNED_METHOD, UNSIGNED_FINGERPRINT,
 } = require('./fusionReturnChannelProof');
-const { getSharedWebhookConfig, getDealerStudioWebhookSecret, getAutoPlayWebhookSecret, isFusionInboundV2Enabled } = require('../../config/env');
+const { getSharedWebhookConfig, getDealerStudioWebhookSecret, getAutoPlayWebhookSecret, getIndiqatorWebhookSecret, isFusionInboundV2Enabled } = require('../../config/env');
 
 /**
  * webhookVerificationService.js
@@ -98,7 +98,9 @@ async function loadTokenSecrets(catalystApp, integration) {
   // AUTOPLAY_WEBHOOK_SECRET: one env-var token for every AutoPlay dealer, accepted
   // alongside the dealer's own secret. Never for any other CRM type.
   const autoPlaySecret = integration.crm_type === 'AUTOPLAY' ? getAutoPlayWebhookSecret() : '';
-  const secrets = [webhookSecret, sharedApplies ? shared.secret : null, autoPlaySecret].filter(Boolean);
+  // INDIQATOR_WEBHOOK_SECRET: the same, for every Indiqator dealer only.
+  const indiqatorSecret = integration.crm_type === 'INDIQATOR' ? getIndiqatorWebhookSecret() : '';
+  const secrets = [webhookSecret, sharedApplies ? shared.secret : null, autoPlaySecret, indiqatorSecret].filter(Boolean);
   return { secrets, unreadable };
 }
 
