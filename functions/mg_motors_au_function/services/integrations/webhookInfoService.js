@@ -9,6 +9,7 @@
  * webhook secret of that CRM type from the environment:
  *   AUTOPLAY       AUTOPLAY_WEBHOOK_SECRET       X-Webhook-Token
  *   INDIQATOR      INDIQATOR_WEBHOOK_SECRET      X-Webhook-Token
+ *   DIGITAL_DEALER DIGITAL_DEALER_WEBHOOK_SECRET X-Webhook-Token
  *   DEALER_STUDIO  DEALER_STUDIO_WEBHOOK_SECRET  X-API-KEY (or X-Authorization)
  *   FUSION_SD      FUSION_WEBHOOK_SECRET         X-Webhook-Token
  * It says plainly when that secret is not what currently authenticates the
@@ -18,7 +19,7 @@
  */
 
 const {
-  getPublicFunctionBaseUrl, getAutoPlayWebhookSecret, getIndiqatorWebhookSecret, getDealerStudioWebhookSecret, getSharedWebhookConfig,
+  getPublicFunctionBaseUrl, getAutoPlayWebhookSecret, getIndiqatorWebhookSecret, getDigitalDealerWebhookSecret, getDealerStudioWebhookSecret, getSharedWebhookConfig,
   getFusionUnsignedWebhookDealerCodes, isFusionInboundV2Enabled,
 } = require('../../config/env');
 const { connectedCrmLabel } = require('./connectedCrmLabel');
@@ -50,6 +51,15 @@ function authFor(integration) {
         note: secret
           ? 'Shared by every Indiqator dealer. Indiqator sends it in the X-Webhook-Token header (or as the key of an HMAC-SHA256 X-Signature).'
           : "INDIQATOR_WEBHOOK_SECRET is not set; only the dealer's own webhook secret saved on this connection works.",
+      };
+    }
+    case 'DIGITAL_DEALER': {
+      const secret = getDigitalDealerWebhookSecret() || null;
+      return {
+        secretName: 'DIGITAL_DEALER_WEBHOOK_SECRET', secret, header: 'X-Webhook-Token', enforced: Boolean(secret),
+        note: secret
+          ? 'Shared by every Digital Dealer dealer. Digital Dealer sends it in the X-Webhook-Token header (X-API-Key also accepted), or as the key of a Base64 HMAC-SHA256 X-Signature.'
+          : "DIGITAL_DEALER_WEBHOOK_SECRET is not set; only the dealer's own webhook secret saved on this connection works.",
       };
     }
     case 'DEALER_STUDIO': {

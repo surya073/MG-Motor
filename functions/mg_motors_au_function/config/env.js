@@ -177,6 +177,16 @@ function getIndiqatorWebhookSecret() {
   return (process.env.INDIQATOR_WEBHOOK_SECRET || '').trim();
 }
 
+/**
+ * DIGITAL_DEALER_WEBHOOK_SECRET: one token for every Digital Dealer (Metis CRM)
+ * dealer's return updates (sent as X-Webhook-Token or X-API-Key, or used as the
+ * HMAC key of X-Signature), accepted alongside the dealer's own WEBHOOK_SECRET.
+ * Applies to DIGITAL_DEALER integrations only. Unset = only per-dealer secrets.
+ */
+function getDigitalDealerWebhookSecret() {
+  return (process.env.DIGITAL_DEALER_WEBHOOK_SECRET || '').trim();
+}
+
 function getSharedWebhookConfig() {
   const secret = (process.env.FUSION_WEBHOOK_SECRET || '').trim();
   const dealerCodes = new Set(
@@ -705,6 +715,7 @@ module.exports = {
   getDealerStudioWebhookSecret,
   getAutoPlayWebhookSecret,
   getIndiqatorWebhookSecret,
+  getDigitalDealerWebhookSecret,
   getOutboundRetryConfig,
   isLeadNamePartsEnabled,
   isFusionInboundV2Enabled,

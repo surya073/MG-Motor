@@ -6,7 +6,7 @@ const integrationAuthService = require('./integrationAuthService');
 const {
   signingSecretFingerprint, isUnsignedDealer, UNSIGNED_METHOD, UNSIGNED_FINGERPRINT,
 } = require('./fusionReturnChannelProof');
-const { getSharedWebhookConfig, getDealerStudioWebhookSecret, getAutoPlayWebhookSecret, getIndiqatorWebhookSecret, isFusionInboundV2Enabled } = require('../../config/env');
+const { getSharedWebhookConfig, getDealerStudioWebhookSecret, getAutoPlayWebhookSecret, getIndiqatorWebhookSecret, getDigitalDealerWebhookSecret, isFusionInboundV2Enabled } = require('../../config/env');
 
 /**
  * webhookVerificationService.js
@@ -100,7 +100,9 @@ async function loadTokenSecrets(catalystApp, integration) {
   const autoPlaySecret = integration.crm_type === 'AUTOPLAY' ? getAutoPlayWebhookSecret() : '';
   // INDIQATOR_WEBHOOK_SECRET: the same, for every Indiqator dealer only.
   const indiqatorSecret = integration.crm_type === 'INDIQATOR' ? getIndiqatorWebhookSecret() : '';
-  const secrets = [webhookSecret, sharedApplies ? shared.secret : null, autoPlaySecret, indiqatorSecret].filter(Boolean);
+  // DIGITAL_DEALER_WEBHOOK_SECRET: the same, for every Digital Dealer dealer only.
+  const digitalDealerSecret = integration.crm_type === 'DIGITAL_DEALER' ? getDigitalDealerWebhookSecret() : '';
+  const secrets = [webhookSecret, sharedApplies ? shared.secret : null, autoPlaySecret, indiqatorSecret, digitalDealerSecret].filter(Boolean);
   return { secrets, unreadable };
 }
 
