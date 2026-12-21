@@ -635,6 +635,15 @@ function isStarAutoNewLeadsOnly() {
 }
 
 /**
+ * DIGITAL_DEALER_NEW_LEADS_ONLY (default on): same rule for Digital Dealer (Metis
+ * CRM) dealers: only leads created at MG after the dealer was connected are
+ * created at Digital Dealer. false | off | no | 0 pushes all.
+ */
+function isDigitalDealerNewLeadsOnly() {
+  return !['false', 'off', 'no', '0'].includes(String(process.env.DIGITAL_DEALER_NEW_LEADS_ONLY || '').trim().toLowerCase());
+}
+
+/**
  * STAR_AUTO_SIGN_REQUESTS (default on): every Star Auto request with a body
  * carries X-Signature, Base64 HMAC-SHA256 of the body keyed with the dealer's
  * Star Auto API key (optional in Star Auto's API, checked when sent).
@@ -683,6 +692,7 @@ module.exports = {
   isIndiqatorNewLeadsOnly,
   isStarAutoNewLeadsOnly,
   isStarAutoSigningEnabled,
+  isDigitalDealerNewLeadsOnly,
   getZohoConfig,
   getPublicFunctionBaseUrl,
   getOemWatchLifetimeConfig,

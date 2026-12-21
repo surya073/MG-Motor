@@ -23,6 +23,10 @@ import {
   STAR_AUTO_UPDATE_PATH,
   STAR_AUTO_DEFAULT_FIELD_MAPPINGS,
   STAR_AUTO_DEFAULT_STATUS_MAPPINGS,
+  DIGITAL_DEALER_CREATE_PATH,
+  DIGITAL_DEALER_UPDATE_PATH,
+  DIGITAL_DEALER_DEFAULT_FIELD_MAPPINGS,
+  DIGITAL_DEALER_DEFAULT_STATUS_MAPPINGS,
   CONNECTED_STATUSES,
   DEALER_STUDIO_DEFAULT_FIELD_MAPPINGS,
   DEALER_STUDIO_DEFAULT_STATUS_MAPPINGS,
@@ -410,6 +414,19 @@ export function useDealerCrmConfig() {
           update_http_method: "PATCH",
         };
       }
+      if (key === "crm_type" && value === "DIGITAL_DEALER") {
+        // Digital Dealer: API key in X-API-Key; POST /api/v1/leads/ingest, PATCH
+        // /api/v1/leads/reference/{mgLeadId}. The base URL comes with the key.
+        return {
+          ...prev,
+          crm_type: value,
+          auth_type: "API_KEY",
+          create_lead_endpoint: DIGITAL_DEALER_CREATE_PATH,
+          update_lead_endpoint: DIGITAL_DEALER_UPDATE_PATH,
+          http_method: "POST",
+          update_http_method: "PATCH",
+        };
+      }
       if (key === "crm_type" && value === "STAR_AUTO") {
         // Star Auto: API key in X-API-Key; POST .../dealers/{dealerCode}/leads, PATCH
         // .../leads/{mgLeadId} (the backend builds the update path from the create one).
@@ -548,6 +565,18 @@ export function useDealerCrmConfig() {
     setSaveSuccess(false);
     setFieldMappings(STAR_AUTO_DEFAULT_FIELD_MAPPINGS.map((mapping) => ({ ...mapping })));
     setEditingFieldRows(new Set());
+  };
+
+  const applyDigitalDealerDefaultFieldMap = () => {
+    setSaveSuccess(false);
+    setFieldMappings(DIGITAL_DEALER_DEFAULT_FIELD_MAPPINGS.map((mapping) => ({ ...mapping })));
+    setEditingFieldRows(new Set());
+  };
+
+  const applyDigitalDealerDefaultStatusMap = () => {
+    setSaveSuccess(false);
+    setStatusMappings(DIGITAL_DEALER_DEFAULT_STATUS_MAPPINGS.map((mapping) => ({ ...mapping })));
+    setEditingStatusRows(new Set());
   };
 
   const applyStarAutoDefaultStatusMap = () => {
@@ -909,6 +938,7 @@ export function useDealerCrmConfig() {
   const isAutoPlay = config.crm_type === "AUTOPLAY";
   const isIndiqator = config.crm_type === "INDIQATOR";
   const isStarAuto = config.crm_type === "STAR_AUTO";
+  const isDigitalDealer = config.crm_type === "DIGITAL_DEALER";
   // Saved + connected + nothing changed: show the read-only summary.
   const showConnectionSummary =
     config.integration_type === "EXTERNAL_CRM" &&
@@ -1001,6 +1031,8 @@ export function useDealerCrmConfig() {
     applyIndiqatorDefaultFieldMap,
     applyStarAutoDefaultFieldMap,
     applyStarAutoDefaultStatusMap,
+    applyDigitalDealerDefaultFieldMap,
+    applyDigitalDealerDefaultStatusMap,
     applyDealerStudioDefaultFieldMap,
     applyDealerStudioDefaultStatusMap,
     applyFusionDefaultFieldMap,
@@ -1046,6 +1078,7 @@ export function useDealerCrmConfig() {
     isAutoPlay,
     isIndiqator,
     isStarAuto,
+    isDigitalDealer,
     isConnectionDirty,
     isConnectionVerified,
     isDealerStudio,

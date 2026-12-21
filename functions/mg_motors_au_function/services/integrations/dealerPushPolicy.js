@@ -10,7 +10,7 @@
  */
 
 const { campaignFor: autoPlayCampaignFor } = require('./adapters/autoPlayPayload');
-const { isAutoPlayNewLeadsOnly, isDealerStudioNewLeadsOnly, isFusionSdNewLeadsOnly, isIndiqatorNewLeadsOnly, isStarAutoNewLeadsOnly } = require('../../config/env');
+const { isAutoPlayNewLeadsOnly, isDealerStudioNewLeadsOnly, isFusionSdNewLeadsOnly, isIndiqatorNewLeadsOnly, isStarAutoNewLeadsOnly, isDigitalDealerNewLeadsOnly } = require('../../config/env');
 const { parseProjectDateTime, parseUtcDateTime: parseUtcDate } = require('../../utils/projectTime');
 
 function isEnabled(value) {
@@ -47,15 +47,15 @@ function dealerConnectedAt(integration) {
 
 /**
  * Dealer Studio (DEALER_STUDIO_NEW_LEADS_ONLY), Fusion SD (FUSION_SD_NEW_LEADS_ONLY), AutoPlay
- * (AUTOPLAY_NEW_LEADS_ONLY), Indiqator (INDIQATOR_NEW_LEADS_ONLY) and Star Auto
- * (STAR_AUTO_NEW_LEADS_ONLY), all on by default: true for a lead
+ * (AUTOPLAY_NEW_LEADS_ONLY), Indiqator (INDIQATOR_NEW_LEADS_ONLY), Star Auto
+ * (STAR_AUTO_NEW_LEADS_ONLY) and Digital Dealer (DIGITAL_DEALER_NEW_LEADS_ONLY), all on by default: true for a lead
  * created before this dealer was connected, so a dealer's earlier leads are never
  * pushed, whichever day it is connected. A lead or dealer with no readable date is
  * not blocked.
  */
 function isBeforeDealerStudioCutoff(integration, leadRow, enabled) {
   const type = integration?.crm_type;
-  const newLeadsOnly = { DEALER_STUDIO: isDealerStudioNewLeadsOnly, FUSION_SD: isFusionSdNewLeadsOnly, AUTOPLAY: isAutoPlayNewLeadsOnly, INDIQATOR: isIndiqatorNewLeadsOnly, STAR_AUTO: isStarAutoNewLeadsOnly }[type];
+  const newLeadsOnly = { DEALER_STUDIO: isDealerStudioNewLeadsOnly, FUSION_SD: isFusionSdNewLeadsOnly, AUTOPLAY: isAutoPlayNewLeadsOnly, INDIQATOR: isIndiqatorNewLeadsOnly, STAR_AUTO: isStarAutoNewLeadsOnly, DIGITAL_DEALER: isDigitalDealerNewLeadsOnly }[type];
   if (!newLeadsOnly) return false;
   const on = enabled === undefined ? newLeadsOnly() : enabled;
   if (!on) return false;

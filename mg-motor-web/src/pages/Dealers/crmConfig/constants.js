@@ -91,6 +91,7 @@ const CRM_TYPE_LABELS = {
   AUTOPLAY: "AutoPlay",
   INDIQATOR: "Indiqator",
   STAR_AUTO: "Star Auto",
+  DIGITAL_DEALER: "Digital Dealer",
 };
 
 const PAGE_SIZE_OPTIONS = [5, 10, 25, 50];
@@ -365,6 +366,56 @@ const STAR_AUTO_CREATE_PATH = "/api/v1/partners/mg-motor/dealers/{dealerCode}/le
 // Star Auto keys updates by MG's Enquiry ID; the backend builds this from the create path.
 const STAR_AUTO_UPDATE_PATH = "/api/v1/partners/mg-motor/dealers/{dealerCode}/leads/{mgLeadId}";
 
+// Digital Dealer (Metis CRM), Lead API for MG Lead Exchange v1.0 (19 Dec 2026).
+// Digital Dealer takes the Lead Exchange record under MG's own Zoho names and
+// maps them at its end, plus mgLeadId (the MG Enquiry ID, as text); dealerId
+// (MG's dealer code) is added by the backend from the connection. The
+// lead_status / enquiry_outcome rows name Digital Dealer's webhook fields
+// (status, outcome) and are never sent. Mirrored in the backend's
+// digitalDealerMappings.js.
+const DIGITAL_DEALER_DEFAULT_FIELD_MAPPINGS = [
+  { source_field: "enquiry_id", target_field: "mgLeadId", data_type: "string", required: true },
+  { source_field: "lead_department", target_field: "Lead_Department", data_type: "string", required: false },
+  { source_field: "customer_message", target_field: "Message", data_type: "string", required: false },
+  { source_field: "nature_of_enquiry", target_field: "Nature_of_enquiry", data_type: "string", required: false },
+  { source_field: "email_address", target_field: "Email", data_type: "string", required: true },
+  { source_field: "mobile_number", target_field: "Mobile", data_type: "string", required: true },
+  { source_field: "accept_privacy_policy", target_field: "Accept_Privacy_Polic", data_type: "boolean", required: true },
+  { source_field: "receive_marketing_updates", target_field: "Receive_Offers_Updates", data_type: "boolean", required: false },
+  { source_field: "first_name", target_field: "First_Name", data_type: "string", required: true },
+  { source_field: "last_name", target_field: "Last_Name", data_type: "string", required: false },
+  { source_field: "postcode", target_field: "Postcode", data_type: "string", required: true },
+  { source_field: "enquiry_model", target_field: "Enquiry_Model", data_type: "string", required: false },
+  { source_field: "enquiry_variant", target_field: "Variant", data_type: "string", required: false },
+  { source_field: "enquiry_powertrain", target_field: "Enquiry_Powertrain", data_type: "string", required: false },
+  { source_field: "chat_url", target_field: "Chat_URL", data_type: "string", required: false },
+  { source_field: "chat_transcript", target_field: "Chat_Transcript", data_type: "string", required: false },
+  { source_field: "lead_status", target_field: "status", data_type: "string", required: true },
+  { source_field: "enquiry_outcome", target_field: "outcome", data_type: "string", required: false },
+];
+
+// Metis stage -> MG status (inbound only), as Digital Dealer filled in the
+// workbook's Status Mapping sheet (19 Dec 2026), awaiting MG confirmation.
+// "Over and out" is not final at Metis, so it stays Contacted. Mirrored in the
+// backend's digitalDealerMappings.js INBOUND_STATUS_PRESET.
+const DIGITAL_DEALER_DEFAULT_STATUS_MAPPINGS = [
+  { source_status: "Not Contacted", target_status: "New", inbound_only: true },
+  { source_status: "Contacted", target_status: "Progressing", inbound_only: true },
+  { source_status: "Contacted", target_status: "Requires approval", inbound_only: true },
+  { source_status: "Contacted", target_status: "Sold \u2014 awaiting delivery", inbound_only: true },
+  { source_status: "Contacted", target_status: "Delivered", inbound_only: true },
+  { source_status: "Contacted", target_status: "Over and out", inbound_only: true },
+  { source_status: "Lost Lead", target_status: "Confirmed over and out", inbound_only: true },
+  { source_status: "Not Qualified", target_status: "Not workable", inbound_only: true },
+  { source_status: "Dropped", target_status: "Not workable \u2014 no contact", inbound_only: true },
+  { source_status: "Lost Lead", target_status: "Lost opportunity", inbound_only: true },
+];
+
+// Digital Dealer issues its base URL with the API key, so there is no default.
+const DIGITAL_DEALER_CREATE_PATH = "/api/v1/leads/ingest";
+// Updates are keyed by MG's Enquiry ID; the backend builds this path itself.
+const DIGITAL_DEALER_UPDATE_PATH = "/api/v1/leads/reference/{mgLeadId}";
+
 const EMPTY_CONFIG = {
   integration_type: "PORTAL",
   crm_type: "GENERIC_REST",
@@ -388,6 +439,7 @@ const CRM_LABELS_FULL = {
   AUTOPLAY: "AutoPlay",
   INDIQATOR: "Indiqator (LeadDriver)",
   STAR_AUTO: "Star Auto",
+  DIGITAL_DEALER: "Digital Dealer (Metis CRM)",
 };
 
 const OWN_AUTH_TYPES = ["ZOHO_CRM", "FUSION_SD", "DEALER_STUDIO", "AUTOPLAY", "INDIQATOR"];
@@ -421,6 +473,10 @@ export {
   STAR_AUTO_STAGING_BASE_URL,
   STAR_AUTO_CREATE_PATH,
   STAR_AUTO_UPDATE_PATH,
+  DIGITAL_DEALER_DEFAULT_FIELD_MAPPINGS,
+  DIGITAL_DEALER_DEFAULT_STATUS_MAPPINGS,
+  DIGITAL_DEALER_CREATE_PATH,
+  DIGITAL_DEALER_UPDATE_PATH,
   EMPTY_CONFIG,
   CRM_LABELS_FULL,
   OWN_AUTH_TYPES,

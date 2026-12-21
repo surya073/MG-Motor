@@ -22,6 +22,8 @@ export function StatusMappingsTab({ crm }) {
     handleStatusMappingDirection,
     isAutoPlay,
     isStarAuto,
+    isDigitalDealer,
+    applyDigitalDealerDefaultStatusMap,
     applyStarAutoDefaultStatusMap,
     isDealerStudio,
     isFusionSd,
@@ -75,6 +77,18 @@ export function StatusMappingsTab({ crm }) {
             </button>
           )}
 
+          {isDigitalDealer && (
+            <button
+              type="button"
+              className="dealer-crm-config__button--outline"
+              onClick={applyDigitalDealerDefaultStatusMap}
+              disabled={saving || isViewUser}
+              title={viewOnlyTitle}
+            >
+              <ShieldCheck size={14} />
+              Load Digital Dealer default map
+            </button>
+          )}
           {isStarAuto && (
             <button
               type="button"

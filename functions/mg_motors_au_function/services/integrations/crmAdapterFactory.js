@@ -6,6 +6,7 @@ const dealerStudioAdapter = require('./adapters/dealerStudioAdapter');
 const autoPlayAdapter = require('./adapters/autoPlayAdapter');
 const indiqatorAdapter = require('./adapters/indiqatorAdapter');
 const starAutoAdapter = require('./adapters/starAutoAdapter');
+const digitalDealerAdapter = require('./adapters/digitalDealerAdapter');
 
 /**
  * crmAdapterFactory.js
@@ -32,6 +33,7 @@ const ADAPTERS = {
   AUTOPLAY: autoPlayAdapter,
   INDIQATOR: indiqatorAdapter,
   STAR_AUTO: starAutoAdapter,
+  DIGITAL_DEALER: digitalDealerAdapter,
 };
 
 function getAdapter(crmType) {

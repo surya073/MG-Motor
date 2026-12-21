@@ -130,6 +130,15 @@ function missingDeliveryMappingFields(sourceFields, crmType) {
     if (covered.has('enquiry_model')) covered.add('vehicle_model');
     ['lead_source', 'dealer_code', 'lead_status'].forEach((field) => covered.add(field));
   }
+  if (crmType === 'DIGITAL_DEALER') {
+    // Digital Dealer takes the name as First_Name / Last_Name and the model as
+    // Enquiry_Model. MG's dealer code goes as dealerId from the connection, every
+    // lead on the key is recorded with the source MG Lead Exchange, and Metis sets
+    // its own stage (no MG status is sent; digitalDealerPayload.js).
+    if (covered.has('first_name') || covered.has('last_name')) covered.add('customer_name');
+    if (covered.has('enquiry_model')) covered.add('vehicle_model');
+    ['lead_source', 'dealer_code', 'lead_status'].forEach((field) => covered.add(field));
+  }
   if (crmType === 'FUSION_SD') {
     sourceFields.forEach((field) => {
       if (DERIVED_SOURCE_FIELDS[field]) covered.add(DERIVED_SOURCE_FIELDS[field]);

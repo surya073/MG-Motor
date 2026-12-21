@@ -171,9 +171,11 @@ function normalizeText(value) {
 
 // Fusion's spec lists its statuses as codes (`prospectLost`) as well as
 // names (`Prospect Lost`); a camelCase value is split into words first.
+// Unicode dashes count as hyphens: Digital Dealer's Metis stages carry an em
+// dash ("Not workable \u2014 no contact"), which a hand-typed map may not.
 function normalizeStatus(value) {
   return normalizeText(String(value ?? '').replace(/([a-z])([A-Z])/g, '$1 $2'))
-    .replace(/[-_]+/g, ' ')
+    .replace(/[-_\u2010-\u2015\u2212]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -227,10 +229,11 @@ const FUSION_MG_ONLY_STATUSES = new Set(['pma unassigned']);
  * through the webhook), so for it every MG status is MG-only. AutoPlay owns lead
  * progress the same way, and so does Indiqator (it has no update API at all).
  * Star Auto owns progress too: MG's own status goes on create only, as
- * enquiryStatus (starAutoPayload.js), never through the status map.
+ * enquiryStatus (starAutoPayload.js), never through the status map. Digital
+ * Dealer's Metis sets its own stage and takes no MG status at all.
  */
 function isMgOnlyStatusFor(value, crmType) {
-  return crmType === 'DEALER_STUDIO' || crmType === 'AUTOPLAY' || crmType === 'INDIQATOR' || crmType === 'STAR_AUTO' || isOemOnlyStatus(value) || (crmType === 'FUSION_SD' && FUSION_MG_ONLY_STATUSES.has(normalizeStatus(value)));
+  return crmType === 'DEALER_STUDIO' || crmType === 'AUTOPLAY' || crmType === 'INDIQATOR' || crmType === 'STAR_AUTO' || crmType === 'DIGITAL_DEALER' || isOemOnlyStatus(value) || (crmType === 'FUSION_SD' && FUSION_MG_ONLY_STATUSES.has(normalizeStatus(value)));
 }
 
 function getMgLeadStatusSet() {

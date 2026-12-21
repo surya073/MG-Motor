@@ -9,6 +9,8 @@ import {
   STAR_AUTO_CREATE_PATH,
   STAR_AUTO_UPDATE_PATH,
   STAR_AUTO_STAGING_BASE_URL,
+  DIGITAL_DEALER_CREATE_PATH,
+  DIGITAL_DEALER_UPDATE_PATH,
   MASKED_CREDENTIAL_PLACEHOLDER,
 } from "./constants";
 
@@ -41,6 +43,7 @@ export function ConnectionTab({ crm }) {
     isAutoPlay,
     isIndiqator,
     isStarAuto,
+    isDigitalDealer,
     isConnectionDirty,
     isDealerStudio,
     isExternalCrm,
@@ -115,6 +118,7 @@ export function ConnectionTab({ crm }) {
                 { value: "AUTOPLAY", label: "AutoPlay" },
                 { value: "INDIQATOR", label: "Indiqator (LeadDriver)" },
                 { value: "STAR_AUTO", label: "Star Auto" },
+                { value: "DIGITAL_DEALER", label: "Digital Dealer (Metis CRM)" },
               ]}
             />
           </div>
@@ -133,7 +137,7 @@ export function ConnectionTab({ crm }) {
             <input
               value={config.base_url}
               onChange={(e) => handleConfigChange("base_url", e.target.value)}
-              placeholder={isFusionSd ? "https://qa.fusionamspro.com/api/leadapi" : isAutoPlay ? AUTOPLAY_BASE_URL : isIndiqator ? INDIQATOR_BASE_URL : isStarAuto ? STAR_AUTO_STAGING_BASE_URL : "https://dealer-crm.example.com"}
+              placeholder={isFusionSd ? "https://qa.fusionamspro.com/api/leadapi" : isAutoPlay ? AUTOPLAY_BASE_URL : isIndiqator ? INDIQATOR_BASE_URL : isStarAuto ? STAR_AUTO_STAGING_BASE_URL : isDigitalDealer ? "https://<base URL Digital Dealer issued>" : "https://dealer-crm.example.com"}
             />
             <span className="dealer-crm-config__field-hint">
               {isFusionSd
@@ -144,13 +148,15 @@ export function ConnectionTab({ crm }) {
                 ? "Indiqator's LeadDriver API base URL (https://api.public.ramp.indiqator.com.au)."
                 : isStarAuto
                 ? `Star Auto's API base URL: ${STAR_AUTO_STAGING_BASE_URL} for the test environment, https://portal.starauto.com.au for production (left blank, production is used).`
+                : isDigitalDealer
+                ? "Digital Dealer's lead API base URL. Digital Dealer sends it with the API key by secure link (the sandbox is their demonstration dealership on the same API)."
                 : isDealerStudio
                 ? "Dealer Studio's API base URL — Dealer Studio support (support@dealerstudio.com.au) provides it with the API key and test dealership."
                 : "The web address of the dealer's CRM's API — they can provide this, or it's shown in their CRM's developer/API settings."}
             </span>
           </div>
 
-          {!isZohoCrm && !isFusionSd && !isDealerStudio && !isAutoPlay && !isIndiqator && !isStarAuto && (
+          {!isZohoCrm && !isFusionSd && !isDealerStudio && !isAutoPlay && !isIndiqator && !isStarAuto && !isDigitalDealer && (
             <div className="dealer-crm-config__field-row">
               <label>Authentication method</label>
               <Dropdown
@@ -422,13 +428,18 @@ export function ConnectionTab({ crm }) {
                 type="password"
                 value={credentialValue}
                 onChange={(e) => setCredentialValue(e.target.value)}
-                placeholder={isStarAuto ? "Enter the Star Auto API key" : "Enter credential"}
+                placeholder={isStarAuto ? "Enter the Star Auto API key" : isDigitalDealer ? "Enter the Digital Dealer API key" : "Enter credential"}
                 autoComplete="new-password"
               />
               {isStarAuto && (
                 <span className="dealer-crm-config__field-hint">
                   The API key Star Auto IT issued for MG (sent in X-API-Key, and as the key of the X-Signature
                   HMAC). It is encrypted when saved.
+                </span>
+              )}
+              {isDigitalDealer && (
+                <span className="dealer-crm-config__field-hint">
+                  The API key Digital Dealer issued for MG (sent in X-API-Key). It is encrypted when saved.
                 </span>
               )}
               {hasStoredCredential && (
@@ -561,17 +572,17 @@ export function ConnectionTab({ crm }) {
               <input
                 value={config.create_lead_endpoint}
                 onChange={(e) => handleConfigChange("create_lead_endpoint", e.target.value)}
-                placeholder={isZohoCrm ? "/crm/v8/Leads" : isFusionSd ? "/v1/leads" : (isDealerStudio || isAutoPlay) ? "/api/v1/leads" : isStarAuto ? STAR_AUTO_CREATE_PATH : "/api/leads"}
+                placeholder={isZohoCrm ? "/crm/v8/Leads" : isFusionSd ? "/v1/leads" : (isDealerStudio || isAutoPlay) ? "/api/v1/leads" : isStarAuto ? STAR_AUTO_CREATE_PATH : isDigitalDealer ? DIGITAL_DEALER_CREATE_PATH : "/api/leads"}
               />
             </div>
             <div>
               <label>Update Lead URL path</label>
               <input
-                value={isStarAuto ? STAR_AUTO_UPDATE_PATH : config.update_lead_endpoint}
+                value={isStarAuto ? STAR_AUTO_UPDATE_PATH : isDigitalDealer ? DIGITAL_DEALER_UPDATE_PATH : config.update_lead_endpoint}
                 onChange={(e) => handleConfigChange("update_lead_endpoint", e.target.value)}
                 placeholder={isZohoCrm ? "/crm/v8/Leads/{externalLeadId}" : "/api/leads/{externalLeadId}"}
-                readOnly={isStarAuto}
-                title={isStarAuto ? "Star Auto updates a lead by MG's Enquiry ID: PATCH on the create path plus /{mgLeadId}. Set automatically." : undefined}
+                readOnly={isStarAuto || isDigitalDealer}
+                title={isStarAuto ? "Star Auto updates a lead by MG's Enquiry ID: PATCH on the create path plus /{mgLeadId}. Set automatically." : isDigitalDealer ? "Digital Dealer updates a lead by MG's Enquiry ID (PATCH). Set automatically." : undefined}
               />
             </div>
             <div>
