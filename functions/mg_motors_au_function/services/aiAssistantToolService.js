@@ -272,7 +272,7 @@ async function getOutOfOrderEvents(catalystApp, { limit = 200 } = {}) {
 
   return [...groups.values()].map((group) => {
     const statuses = group.logs.map((log) => log.status);
-    const held = group.logs.filter((log) => log.error_message === 'LEAD_MAPPING_NOT_FOUND');
+    const held = group.logs.filter((log) => String(log.error_message || '').startsWith('LEAD_MAPPING_NOT_FOUND'));
     const expiry = group.logs.find((log) => String(log.error_message || '').startsWith('OUT_OF_ORDER_EXPIRED'));
     let state = 'HELD';
     if (statuses.includes('RECOVERED')) state = 'RELEASED';

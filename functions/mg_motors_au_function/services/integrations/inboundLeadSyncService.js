@@ -18,7 +18,7 @@ const {
 const {
   FUSION_LOST_DETAIL, fusionLostReasonFields, isZohoWritableInternalField, lostReasonChange, toZohoApiFields,
 } = require('./oemFieldTranslation');
-const { LEADS_TABLE, LEAD_INTEGRATIONS_TABLE, WEBHOOK_EVENTS_TABLE, safeQuoteForZcql } = require('./integrationTables');
+const { LEADS_TABLE, LEAD_INTEGRATIONS_TABLE, WEBHOOK_EVENTS_TABLE, INTEGRATION_LOGS_TABLE, safeQuoteForZcql } = require('./integrationTables');
 const { TEST_DRIVE_AT, TEST_DRIVE_COMPLETED } = require('./adapters/testDriveDate');
 const { buildLeadChangeNotification } = require('../leadChangeNotificationService');
 const { buildOutboundPayload } = require('./outboundPayloadBuilder');
@@ -319,7 +319,8 @@ async function processInboundWebhookForDealerStudio(catalystApp, integration, ex
       await heldUpdate.save();
       throw err;
     }
-    if (result?.held && !result?.terminal) await heldUpdate.save();
+    // Only protected contact fields differed (Unhappy 6): that is decided, so there is nothing to keep.
+    if (result?.held && !result?.terminal && result.reason !== 'OWNERSHIP_CONFLICT') await heldUpdate.save();
     else if (!result?.terminal) await heldUpdate.applied();
     results.push(result);
   }
@@ -634,11 +635,14 @@ async function replayInboundLeadFromStoredEvent(
   }
 
   const apply = async ({ event, resolved }) => {
-    const result = await processResolvedInboundLead(
+    let result = await processResolvedInboundLead(
       catalystApp, integration, externalLeadId, resolved.record,
       [...fieldMappings, ...(resolved.syntheticMappings || [])], statusMappings,
       crypto.randomUUID(), zohoCrmService, null, { replay }
     );
+    // A stored Dealer Studio update whose only difference is a protected field stays
+    // refused however often it is replayed: it is finished, and its Unhappy 6 stands.
+    if (dealerStudio && result?.held && result.reason === 'OWNERSHIP_CONFLICT') result = { ...result, held: false };
     if (!result?.held || result?.terminal) {
       try {
         await markWebhookEventStatus(catalystApp, event.ROWID, 'SUCCESS',
@@ -1068,6 +1072,19 @@ async function attemptInboundLeadUpdate(
     await recordAppliedInboundEventTime(catalystApp, mapping.ROWID, eventAt, lastApplied);
   }
   return result;
+}
+
+/** Whether this exact ownership conflict (Unhappy 6) is already on the lead's timeline. A failed read says no. */
+async function hasOwnershipConflictLog(catalystApp, integration, externalLeadId, fieldChanges) {
+  try {
+    const rows = await catalystApp.zcql().executeZCQLQuery(
+      `SELECT * FROM ${INTEGRATION_LOGS_TABLE} WHERE integration_id = ${integration.ROWID} AND external_lead_id = '${safeQuoteForZcql(externalLeadId)}' AND error_message = 'OWNERSHIP_CONFLICT' ORDER BY CREATEDTIME DESC LIMIT 50`
+    );
+    return rows.some((row) => row[INTEGRATION_LOGS_TABLE].field_changes === fieldChanges);
+  } catch (err) {
+    logger.error('crmIntegrationService', `Could not read earlier ownership conflicts of dealer lead ${externalLeadId}`, err);
+    return false;
+  }
 }
 
 async function attemptInboundLeadUpdateCore(
@@ -1554,7 +1571,10 @@ async function attemptInboundLeadUpdateCore(
       to: pathPolicy.maskSensitiveValue(field, dealerValue),
       decision: 'MG value retained; dealer value held by ownership policy',
     }));
-    await writeLog(catalystApp, {
+    const conflictChanges = JSON.stringify(safeConflicts);
+    // A replay meets the same conflict again: one Unhappy 6 for it is enough.
+    const alreadyLogged = replay && await hasOwnershipConflictLog(catalystApp, integration, externalLeadId, conflictChanges);
+    if (!alreadyLogged) await writeLog(catalystApp, {
       integration_id: integration.ROWID,
       dealer_code: integration.dealer_code,
       direction: 'EXTERNAL_CRM_TO_ZOHO',
@@ -1564,7 +1584,7 @@ async function attemptInboundLeadUpdateCore(
       status: 'FAILED',
       error_message: 'OWNERSHIP_CONFLICT',
       request_reference: requestReference,
-      field_changes: JSON.stringify(safeConflicts),
+      field_changes: conflictChanges,
     }, {
       scenarioCode: 'Unhappy 6',
       notify: mapping.last_error !== 'OWNERSHIP_CONFLICT',

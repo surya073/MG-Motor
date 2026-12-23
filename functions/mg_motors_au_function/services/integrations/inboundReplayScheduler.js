@@ -68,6 +68,40 @@ function isReplayDue(oldestRow, waitedMinutes, now = Date.now()) {
   return (now - lastTriedAt.getTime()) / 60000 >= interval;
 }
 
+// A hold with no stored copy and a dealer CRM that cannot be read back: nothing can be
+// replayed, so it is only checked for a later update that made it moot. Marked in its
+// error text, it is checked every few hours, and does not use up the replay budget
+// that newer, replayable holds need (23 Dec 2026).
+const NO_COPY_MARKER = ' | no stored copy';
+const NO_COPY_RECHECK_MINUTES = 6 * 60;
+const MAX_NO_COPY_CHECKS_PER_SWEEP = 40;
+
+/** Marked as above, with no newer hold of the same dealer record since. */
+function isWaitingWithoutCopy(logRows) {
+  const checkedAt = parseSystemTimestamp(logRows[0].MODIFIEDTIME);
+  return Boolean(checkedAt) && String(logRows[0].error_message || '').endsWith(NO_COPY_MARKER)
+    && logRows.every((row) => !(parseSystemTimestamp(row.CREATEDTIME) > checkedAt));
+}
+
+/** When a held dealer record may be tried again (isReplayDue, or the slower no-copy check). */
+function isGroupDue(logRows, waitedMinutes, now = Date.now()) {
+  if (!isWaitingWithoutCopy(logRows)) return isReplayDue(logRows[0], waitedMinutes, now);
+  return now - parseSystemTimestamp(logRows[0].MODIFIEDTIME).getTime() >= NO_COPY_RECHECK_MINUTES * 60000;
+}
+
+async function markNoCopy(catalystApp, oldestRow) {
+  const text = String(oldestRow.error_message || '');
+  try {
+    await catalystApp.datastore().table(INTEGRATION_LOGS_TABLE).updateRow({
+      ROWID: oldestRow.ROWID,
+      status: 'FAILED',
+      error_message: text.endsWith(NO_COPY_MARKER) ? text : text.slice(0, 500 - NO_COPY_MARKER.length) + NO_COPY_MARKER,
+    });
+  } catch (err) {
+    logger.error('inboundReplayScheduler', `Could not mark log ROWID=${oldestRow.ROWID} as having no stored copy`, err);
+  }
+}
+
 const MAPPING_ATTEMPT_MARKER = ' | replay-map:';
 function readMappingAttempt(row) {
   try {
@@ -358,7 +392,7 @@ function groupDueAt(logRows, state) {
   if (!state.mappingFailuresOnly || readMappingAttempt(logRows[0])?.retry) {
     const lastTriedAt = parseSystemTimestamp(logRows[0].MODIFIEDTIME);
     if (!lastTriedAt) return 0;
-    const interval = Math.min(
+    const interval = isWaitingWithoutCopy(logRows) ? NO_COPY_RECHECK_MINUTES : Math.min(
       MAX_REPLAY_INTERVAL_MINUTES,
       Math.max(MIN_REPLAY_INTERVAL_MINUTES, Math.floor(state.waitedMinutes / 2))
     );
@@ -430,6 +464,7 @@ async function runLogDrivenReplay(catalystApp, { deadline, windowSequence } = {}
     failed: 0,
     dealerBudgetExhausted: 0,
     closedUnreplayable: 0,
+    noStoredCopy: 0,
   };
 
   // One group per dealer record, oldest first.
@@ -498,7 +533,7 @@ async function runLogDrivenReplay(catalystApp, { deadline, windowSequence } = {}
     if (budgetSpent(deadline)) break;
     const state = holdState(logRows);
     if (state.retentionExceeded) continue;
-    if (!state.mappingFailuresOnly && !isReplayDue(logRows[0], state.waitedMinutes)) continue;
+    if (!state.mappingFailuresOnly && !isGroupDue(logRows, state.waitedMinutes)) continue;
     let integration;
     try { integration = await getIntegration(logRows[0].integration_id); } catch (_) { continue; }
     if (!isReplayable(integration)) continue;
@@ -510,7 +545,7 @@ async function runLogDrivenReplay(catalystApp, { deadline, windowSequence } = {}
 
   let groupsVisited = 0;
   for (const logRows of groups.values()) {
-    if (results.attempted >= MAX_REPLAYS_PER_SWEEP) break;
+    if (results.attempted >= MAX_REPLAYS_PER_SWEEP || results.noStoredCopy >= MAX_NO_COPY_CHECKS_PER_SWEEP) break;
     // CRON_WORK_BUDGET_MS (Batch 8, S3): the rest waits for the next sweep.
     if (budgetSpent(deadline)) {
       results.deferred = groups.size - groupsVisited;
@@ -531,7 +566,7 @@ async function runLogDrivenReplay(catalystApp, { deadline, windowSequence } = {}
     // Ordinary replay backoff is already known from the durable log. Avoid
     // reloading its mapping/dealer while waiting; map changes and expiry
     // still get their immediate release/retention checks.
-    if (!mappingFailuresOnly && !retentionExceeded && !isReplayDue(logRows[0], waitedMinutes)) {
+    if (!mappingFailuresOnly && !retentionExceeded && !isGroupDue(logRows, waitedMinutes)) {
       results.backedOff += 1;
       continue;
     }
@@ -656,6 +691,16 @@ async function runLogDrivenReplay(catalystApp, { deadline, windowSequence } = {}
         }
         results.expired += 1;
         results.terminal += 1;
+        continue;
+      }
+
+      if (replay?.held && replay.reason === 'NO_STORED_EVENT' && !mappingAttempt) {
+        // Nothing was replayed: give the slot back.
+        results.attempted -= 1;
+        replaysByDealer.set(integrationId, replaysByDealer.get(integrationId) - 1);
+        await markNoCopy(catalystApp, logRows[0]);
+        results.noStoredCopy += 1;
+        results.stillWaiting += 1;
         continue;
       }
 

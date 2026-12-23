@@ -15,6 +15,7 @@ const oemCrmService = require('../services/zohoCrmService');
 const { supersedes } = require('../services/integrations/dealerStudioHeldUpdates');
 const { _resetForTests } = require('../services/integrations/sweepOverlapGuard');
 const { FIELD_PRESET, INBOUND_STATUS_PRESET } = require('../services/integrations/adapters/dealerStudioMappings');
+const { projectParts } = require('../utils/projectTime');
 const { setupOutbound, withEnv } = require('./helpers/outboundHarness');
 
 const DS_LEAD_ID = '100001';
@@ -46,7 +47,7 @@ function setup(t, { env = {}, delays = [1, 1, 1] } = {}) {
   t.mock.method(outboundSyncClaimService, 'withOutboundSyncClaim', async (...args) => (
     h.busy(args[3]) ? { skipped: true, reason: 'CONCURRENT_SYNC_IN_PROGRESS' } : real(...args)));
   h.receive = (payload) => crmIntegrationService.processInboundWebhook(h.db.app, h.integration, payload, oemCrmService);
-  h.sweep = () => { _resetForTests(); return inboundReplayScheduler.runInboundReplaySweep(h.db.app); };
+  h.sweep = () => { _resetForTests(); inboundReplayScheduler._test.resetIdleMemo(); return inboundReplayScheduler.runInboundReplaySweep(h.db.app); };
   h.holds = () => h.logs().filter((log) => log.error_message?.startsWith('CONCURRENT_UPDATE_IN_PROGRESS'));
   h.age = () => h.holds().forEach((log) => { log.CREATEDTIME = '2026-12-01 09:04:30:000'; log.MODIFIEDTIME = log.CREATEDTIME; });
   h.status = () => h.db.tables.leads[0].lead_status;
@@ -177,4 +178,77 @@ test('a store that fails still records the hold, without promising a retry', asy
   h.busy = () => true;
   assert.equal((await h.receive(post('working', EARLY))).held, true);
   assert.match(h.holds()[0].happy_unhappy_path_message, /not retried automatically/);
+});
+
+// A system-column time (project wall clock) for an instant.
+const wall = (ms) => {
+  const p = projectParts(ms);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${p.year}-${two(p.month)}-${two(p.day)} ${two(p.hour)}:${two(p.minute)}:${two(p.second)}:000`;
+};
+const conflicts = (h) => h.logs().filter((log) => log.error_message === 'OWNERSHIP_CONFLICT');
+// The dealer's mobile differs from MG's, and nothing else does.
+const contactPost = (at) => post('new', at, { contact: { mobile: '0499999604' } });
+
+test('MGENQ88936: a refused contact field alone is not kept for replay', async (t) => {
+  const h = setup(t);
+  h.db.tables.leads[0].lead_status = 'Not Contacted';
+  await h.receive(contactPost(EARLY));
+  assert.equal(conflicts(h).length, 1);
+  assert.equal(h.stored().filter((row) => row.processing_status === 'PENDING').length, 0);
+});
+
+test('MGENQ88936: replaying a held refused contact field closes its Unhappy 4 and adds no second Unhappy 6', async (t) => {
+  const h = setup(t);
+  h.db.tables.leads[0].lead_status = 'Not Contacted';
+  await h.receive(contactPost(EARLY));
+  h.busy = () => true;
+  await h.receive(contactPost(LATE));
+  h.busy = () => false;
+  h.age();
+  assert.equal((await h.sweep()).recovered, 1);
+  assert.equal(h.holds()[0].status, 'RECOVERED');
+  assert.equal(conflicts(h).length, 1);
+  assert.ok(h.stored().every((row) => row.processing_status === 'SUCCESS'));
+});
+
+test('a refused contact field first seen on replay is still recorded once', async (t) => {
+  const h = setup(t);
+  h.db.tables.leads[0].lead_status = 'Not Contacted';
+  h.busy = () => true;
+  await h.receive(contactPost(EARLY));
+  h.busy = () => false;
+  h.age();
+  await h.sweep();
+  assert.equal(conflicts(h).length, 1);
+});
+
+test('holds with no stored copy use no replay budget and are rechecked only after hours', async (t) => {
+  const h = setup(t);
+  legacyHold(h, false);
+  const first = await h.sweep();
+  assert.equal(first.attempted, 0);
+  assert.equal(first.noStoredCopy, 1);
+  const hold = h.holds()[0];
+  assert.match(hold.error_message, / \| no stored copy$/);
+  hold.MODIFIEDTIME = wall(Date.now() - 2 * 3600000);
+  assert.equal((await h.sweep()).backedOff, 1);
+  hold.MODIFIEDTIME = wall(Date.now() - 7 * 3600000);
+  assert.equal((await h.sweep()).noStoredCopy, 1);
+  assert.equal(hold.error_message.split('no stored copy').length, 2);
+});
+
+test('a new stored hold is replayed at once even when an older hold of the lead has no copy', async (t) => {
+  const h = setup(t);
+  legacyHold(h, false);
+  await h.sweep();
+  const old = h.holds()[0];
+  old.MODIFIEDTIME = wall(Date.now() - 2 * 3600000);
+  h.busy = () => true;
+  await h.receive(post('working', EARLY));
+  h.busy = () => false;
+  h.holds()[1].CREATEDTIME = wall(Date.now() - 600000);
+  assert.equal((await h.sweep()).recovered, 1);
+  assert.equal(h.status(), 'Contacted');
+  assert.ok(h.holds().every((log) => log.status === 'RECOVERED'));
 });
