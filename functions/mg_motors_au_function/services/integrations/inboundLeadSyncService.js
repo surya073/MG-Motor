@@ -25,6 +25,7 @@ const { buildOutboundPayload } = require('./outboundPayloadBuilder');
 const crmAdapterFactory = require('./crmAdapterFactory');
 const crypto = require('crypto');
 const dealerActivityFollowUp = require('./dealerActivityFollowUp');
+const dealerStudioHeldUpdates = require('./dealerStudioHeldUpdates');
 const dealerStatusService = require('./dealerStatusService');
 const { findDealerByCode, getFieldMappings, getStatusMappings } = require('./integrationRepository');
 const integrationAuthService = require('./integrationAuthService');
@@ -301,10 +302,26 @@ async function processInboundWebhookForDealerStudio(catalystApp, integration, ex
       // Nothing left for this lead (only contact edits were in the post).
       if (!Object.keys(leadRecord).some((key) => key !== 'modified_at')) continue;
     }
-    results.push(await processResolvedInboundLead(
-      catalystApp, integration, externalLeadId, leadRecord,
-      inboundMappings, statusMappings, requestReference, zohoCrmService
-    ));
+    // Dealer Studio never sends a post again, so one that cannot be applied now is kept.
+    const heldUpdate = dealerStudioHeldUpdates.trackUpdate(catalystApp, integration, externalLeadId, {
+      record: leadRecord,
+      syntheticMappings: inboundMappings.slice(fieldMappings.length),
+      statusTarget: translated.statusTarget,
+      at: translated.snapshotAt,
+    });
+    let result;
+    try {
+      result = await processResolvedInboundLead(
+        catalystApp, integration, externalLeadId, leadRecord,
+        inboundMappings, statusMappings, requestReference, zohoCrmService, null, { heldUpdate }
+      );
+    } catch (err) {
+      await heldUpdate.save();
+      throw err;
+    }
+    if (result?.held && !result?.terminal) await heldUpdate.save();
+    else if (!result?.terminal) await heldUpdate.applied();
+    results.push(result);
   }
   if (results.length === 0) return { ok: true, skipped: true, reason: 'CLUSTER_EDITS_NOT_ASSIGNED' };
   if (results.length === 1) return results[0];
@@ -543,10 +560,11 @@ async function replayInboundLead(
 /**
  * Whether held updates for this dealer are replayed from stored webhook
  * events: a CRM that cannot be read back (Fusion SD) with
- * INBOUND_EVENT_STORE on (Batch 6, audit M8).
+ * INBOUND_EVENT_STORE on (Batch 6, audit M8), or Dealer Studio, whose held
+ * updates are kept by dealerStudioHeldUpdates.js.
  */
 function canReplayFromStoredEvents(integration) {
-  return usesInboundEventStore(integration) && !crmAdapterFactory.supports(integration.crm_type, 'getLead');
+  return (usesInboundEventStore(integration) || dealerStudioHeldUpdates.storesHeldUpdates(integration)) && !crmAdapterFactory.supports(integration.crm_type, 'getLead');
 }
 
 // Stored events of one dealer lead read per replay (OEM review 4.3: was 10).
@@ -590,11 +608,17 @@ async function replayInboundLeadFromStoredEvent(
     getStatusMappings(catalystApp, integration.ROWID),
   ]);
 
+  const dealerStudio = integration.crm_type === 'DEALER_STUDIO';
   // Newest first, as read.
   const candidates = [];
   for (const wrapped of rows) {
     const event = wrapped[WEBHOOK_EVENTS_TABLE];
     if (!event.payload_encrypted) continue;
+    if (dealerStudio) {
+      const held = dealerStudioHeldUpdates.resolveHeldUpdate(event);
+      if (held) candidates.push({ event, resolved: held, at: pathPolicy.parseTimestamp(held.at) || storedEventTime(event, held) });
+      continue;
+    }
     let payload;
     try {
       payload = JSON.parse(integrationAuthService.decrypt(event.payload_encrypted));
@@ -654,9 +678,26 @@ async function replayInboundLeadFromStoredEvent(
     return result;
   }
 
+  if (dealerStudio) {
+    // Every stored copy is already applied or superseded: never apply one again.
+    if (candidates.length > 0 || await dealerStudioHeldUpdates.heldUpdatesOvertaken(catalystApp, integration, externalLeadId)) {
+      return { skipped: true, reason: 'SUPERSEDED_BY_LATER_UPDATE' };
+    }
+    return { skipped: true, held: true, reason: 'NO_STORED_EVENT' };
+  }
+
   const newestWithStatus = candidates.find(({ resolved }) => resolved.hasStatus);
   if (newestWithStatus) return apply(newestWithStatus);
   return { skipped: true, held: true, reason: 'NO_STORED_EVENT' };
+}
+
+/** A waiting Dealer Studio update that a newer applied post has replaced: nothing to do, nothing to report. */
+function supersededResult(integration, mapping) {
+  logger.info(
+    'crmIntegrationService',
+    `Dealer Studio update for lead ${mapping.zoho_lead_id} (dealer ${integration.dealer_code}) was replaced by a newer one while it waited; not applied`
+  );
+  return { skipped: true, terminal: true, reason: 'SUPERSEDED_BY_LATER_UPDATE' };
 }
 
 /**
@@ -671,7 +712,7 @@ async function processResolvedInboundLead(
   catalystApp, integration, externalLeadId, externalRecord,
   fieldMappings, statusMappings, requestReference, zohoCrmService,
   affectedFields = null,
-  { replay = false } = {}
+  { replay = false, heldUpdate = null } = {}
 ) {
   // replay: this is the Unhappy 4 replay sweep re-checking an update that
   // is already held with an open FAILED log. A still-failing replay must
@@ -726,8 +767,7 @@ async function processResolvedInboundLead(
   );
   let claimResult = await runClaimed();
   // Dealer Studio posts the cluster the moment MG creates or updates a lead, while
-  // that push still holds the lead's lock, and it neither retries nor can be
-  // replayed from stored events. So wait out a busy lock for a few seconds
+  // that push still holds the lead's lock, and it never sends a post again. So wait out a busy lock for a few seconds
   // instead of holding the post, or a status change in that window is lost.
   // Fusion SD gets the same wait (17 Nov 2026): one save in Fusion can post two
   // webhooks in the same second, and the second lost the lock, so its status
@@ -735,7 +775,11 @@ async function processResolvedInboundLead(
   if (CLAIM_WAIT_CRM_TYPES.has(integration.crm_type) && !replay) {
     for (const waitMs of DEALER_STUDIO_CLAIM_RETRY_DELAYS_MS) {
       if (!(claimResult?.skipped && claimResult.reason === 'CONCURRENT_SYNC_IN_PROGRESS')) break;
+      // Stored before the wait, so a newer post that gets the lock first can mark
+      // this one as replaced (dealerStudioHeldUpdates.js).
+      if (heldUpdate) await heldUpdate.save();
       await new Promise((resolve) => setTimeout(resolve, waitMs));
+      if (heldUpdate && await heldUpdate.isSuperseded()) return supersededResult(integration, mapping);
       claimResult = await runClaimed();
     }
   }
@@ -753,6 +797,13 @@ async function processResolvedInboundLead(
     // own `replay?.held` check (which this result's `held: true` below
     // satisfies) already re-marks it attempted without a second log entry.
     if (!replay) {
+      const stored = heldUpdate ? await heldUpdate.save() : false;
+      if (heldUpdate && await heldUpdate.isSuperseded()) return supersededResult(integration, mapping);
+      // Only promise a retry that can happen: from the dealer's record, or a stored copy.
+      const retried = heldUpdate ? stored
+        : crmAdapterFactory.supports(integration.crm_type, 'getLead') || usesInboundEventStore(integration);
+      const next = retried ? 'queued for automatic retry.' : "not retried automatically; the dealer's next update will carry it.";
+      const nextReason = retried ? 'it will be retried automatically.' : "it is not retried automatically, so check the lead if the dealer sends no further update.";
       await writeLog(catalystApp, {
         integration_id: integration.ROWID,
         dealer_code: integration.dealer_code,
@@ -766,12 +817,12 @@ async function processResolvedInboundLead(
       }, {
         scenarioCode: 'Unhappy 4',
         scenarioMessage: holdCode === 'CLAIM_UNAVAILABLE'
-          ? 'The update could not be locked against concurrent changes; queued for automatic retry.'
-          : 'Another update for this lead was already in progress; queued for automatic retry.',
+          ? `The update could not be locked against concurrent changes; ${next}`
+          : `Another update for this lead was already in progress; ${next}`,
         notify: mapping.last_error !== holdCode,
         reason: holdCode === 'CLAIM_UNAVAILABLE'
-          ? 'The sync claim for this lead could not be stored, so the update was not applied without duplicate protection; it will be retried automatically.'
-          : 'A concurrent inbound or outbound operation for this lead was already in progress when this update arrived; it will be retried automatically.',
+          ? `The sync claim for this lead could not be stored, so the update was not applied without duplicate protection; ${nextReason}`
+          : `A concurrent inbound or outbound operation for this lead was already in progress when this update arrived; ${nextReason}`,
       });
       await markMappingHeld(catalystApp, mapping.ROWID, holdCode);
     }

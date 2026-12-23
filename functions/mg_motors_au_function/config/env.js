@@ -286,6 +286,15 @@ function isInboundEventStoreEnabled() {
 }
 
 /**
+ * Dealer Studio updates that cannot be applied at once are kept, encrypted, in
+ * webhook_events and replayed (dealerStudioHeldUpdates.js; 23 Dec 2026). On
+ * unless DEALER_STUDIO_HELD_UPDATE_STORE=false. Read on every call.
+ */
+function isDealerStudioHeldUpdateStoreEnabled() {
+  return String(process.env.DEALER_STUDIO_HELD_UPDATE_STORE || '').trim().toLowerCase() !== 'false';
+}
+
+/**
  * WEBHOOK_EVENT_RETENTION_DAYS: SUCCESS webhook_events rows older than this
  * many days are deleted (FUSION_REMEDIATION_PLAN.md, Batch 6, audit S9).
  * Unset, or not a positive whole number, keeps every row (Q23). Read on
@@ -720,6 +729,7 @@ module.exports = {
   isLeadNamePartsEnabled,
   isFusionInboundV2Enabled,
   isInboundEventStoreEnabled,
+  isDealerStudioHeldUpdateStoreEnabled,
   getWebhookEventRetentionDays,
   isSlaDealerActionClockEnabled,
   getZohoApiTimeoutMs,
